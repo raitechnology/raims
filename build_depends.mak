@@ -1,6 +1,6 @@
-openpgm_st_dep := 5.6
+openpgm_st_dep := 5.7
 sassrv_dep := 1.49
-natsmd_dep := 1.38
+natsmd_dep := 1.39
 raids_dep := 1.38
 raikv_dep := 1.47
 h3lib_dep := 4.1
