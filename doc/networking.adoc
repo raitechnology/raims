@@ -506,6 +506,120 @@ defined as a value in the config files (example: map: "sysv:raikv.shm").
 If the network is specified, then starting the Redis service will also join
 the network.  A network format is as described in <<service_and_networks>>.
 
+A protocol error is answered with `-ERR Protocol error` and the connection is
+closed, as a redis-server does.  A person typing commands can send `debug
+connection` first, then a mistake is ignored and the connection stays open.
+
+Redis commands over the network
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The data commands can also be sent to a cache somewhere else in the network
+instead of a shared memory segment.  A Redis listener with `envelope` set, or
+any Redis listener of a server that has no shared memory segment, publishes
+the commands of its clients (the client end).  A Redis transport
+with `connect` (the cache end) sends them to a redis-server or a ds_server and
+publishes the replies.  The server runs unchanged.  One cache serves a db.
+
+Example `tport_myredis.yaml`, the client end:
+
+----
+  tport: myredis
+  type: redis
+  route:
+    listen: *
+    port: 6379
+    envelope: true
+----
+
+Example `tport_mycache.yaml`, the cache end, started with `mycache.connect`:
+
+----
+  tport: mycache
+  type: redis
+  route:
+    connect: localhost
+    port: 6380
+----
+
+[%autowidth,options="header",grid="cols",stripes="even"]
+|======================================================
+| Field           |   Default    | Description
+| envelope        | no map: true | Listener: forward data commands to a cache.  When not set, the commands are forwarded if the server has no shared memory segment and use the segment if it has one
+| reply_timeout   | 10           | Listener: seconds to wait for a reply, 0 is no limit, not used for blocking commands
+| keepalive       | 30           | Listener: seconds between keep alives of a client
+| connect         |              | Cache end: address of the redis-server
+| port            |              | Cache end: port of the redis-server
+| db              | 0            | Cache end: dbs served, a number, a range `0-3` or a list `0,2`
+| shared          | false        | Cache end: all clients use one connection to the server
+| session_timeout | 100          | Cache end: seconds without a command or keep alive before a client's connection is closed
+| redis_username  |              | Cache end: sent with AUTH on every connection to the server
+| redis_password  |              | Cache end: sent with AUTH on every connection to the server
+|======================================================
+
+A command is published as the RESP string the client sent, with a reply
+subject, where `<host>` is the host id of the client end and `<client>`
+identifies the connection:
+
+----
+  _redis._db<N>.<host>.<client>         a command for db N
+  _redis._all.<host>.<client>           a command that is not for one db (flushall, info, ...)
+  _redis._INBOX.<host>.<client>.<seq>   the reply
+----
+
+An empty message on the command subject is a keep alive.  A client that sends
+keep alives has its own connection to the server at the cache end, which is
+needed for `multi`, `watch` and the blocking commands.  A publisher that does
+not uses a connection shared with others, where these commands are answered
+with `-ERR unsupported on shared connection`.  With `shared: true` all clients
+use the shared connection.  When a client closes, `quit` is published and its
+connection at the cache end is closed; if that message is lost the connection
+is closed after `session_timeout`.
+
+These are answered by the client end and not forwarded:  `select` (it changes
+the subject), `auth` (always OK, the cache end logs in to the server),
+`hello` (protocol 2 only), `quit`, and the pub/sub commands, which work as
+without `envelope`.  Channel names that start with `_` are reserved when
+`envelope` is set.
+
+The client stays connected when the cache has a problem, the command is
+answered with an error:
+
+[%autowidth,options="header",grid="cols",stripes="even"]
+|======================================================
+| Error                  | Meaning
+| -ERR cache unavailable | No cache is subscribed for the db, the command was not sent
+| -ERR cache lost        | The cache lost the server before the reply, the command may have run
+| -ERR cache timeout     | No reply within `reply_timeout`, the command may have run
+|======================================================
+
+A message that is not one whole RESP command is not sent to the server.  The
+cache end answers `-ERR Protocol error` and, as a redis-server would, closes
+the connection of that client if it has its own.
+
+Limits:
+
+- The order of commands is kept within one db.  A client that pipelines
+  commands for two dbs, or for a db and a command like `flushall`, without
+  waiting for the replies can have them run in a different order when the
+  network has more than one path.
+- After a cache is lost, a `watch` or an open `multi` of a client is gone
+  without another signal than the errors above.
+- A peer that has just joined the network answers `cache unavailable` until it
+  has learned the subscriptions of the cache end, a few seconds.
+- The commands that subscribe, `monitor`, `sync` and `client reply` are not
+  forwarded.
+
+Clients of the other protocols can use the same subjects when they have the
+same service (`service: redis` on a NATS transport, or `use_service_prefix:
+false`): publish a command with a reply subject to get the reply, without one
+to send and forget, and publish empty messages to keep a session.  These
+clients are not authenticated, anything that can connect one can send
+`flushall`.
+
+----
+  $ nats request _db0.mysession $'*2\r\n$3\r\nGET\r\n$1\r\nk\r\n'
+----
+
 [[telnet]]
 Telnet
 ~~~~~~

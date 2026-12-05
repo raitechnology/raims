@@ -4006,10 +4006,14 @@ PortOutput::init( TransportRoute *rte,  IpcRte *ext ) noexcept
   this->rte   = rte;
   this->type  = &ext->transport.type;
   this->tport = &ext->transport.tport;
-  this->state = rte->state;
+  this->state = ext->state & ~(TPORT_IS_LISTEN|TPORT_IS_CONNECT);
+  this->state|= ext->listener ? TPORT_IS_LISTEN :
+                ext->connection ? TPORT_IS_CONNECT : 0;
   this->n     = NULL;
-  this->fd    = ext->listener->fd;
-  this->flags = P_IS_LOCAL;
+  this->fd    = ext->listener ? ext->listener->fd :
+                ext->connection ? ext->connection->fd : 0;
+  this->flags = ext->listener ? P_IS_LOCAL :
+                ext->connection ? P_IS_REMOTE : 0;
   this->local.zero();
   this->remote.zero();
 }
@@ -4050,8 +4054,14 @@ PortOutput::output( void ( PortOutput::*put )( void ) ) noexcept
     else if ( rte->is_set( TPORT_IS_IPC ) ) {
       for ( IpcRte * ext = rte->ext->list.hd; ext != NULL; ext = ext->next ) {
         this->init( rte, ext );
-        ext->listener->client_stats( this->stats );
-        this->local_addr( ext->listener->peer_address.buf );
+        if ( ext->listener != NULL ) {
+          ext->listener->client_stats( this->stats );
+          this->local_addr( ext->listener->peer_address.buf );
+        }
+        else if ( ext->connection != NULL ) {
+          ext->connection->client_stats( this->stats );
+          this->remote_addr( ext->connection->peer_address.buf );
+        }
         (this->*put)();
       }
     }

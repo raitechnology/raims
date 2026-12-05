@@ -5,14 +5,14 @@
 #include <stdarg.h>
 #if ! defined( _MSC_VER ) && ! defined( __MINGW32__ )
 #include <unistd.h>
-#include <dlfcn.h>
+/*#include <dlfcn.h>*/
 #else
 #include <raikv/win.h>
+#endif
 #include <natsmd/ev_nats.h>
 #include <natsmd/ev_nats_client.h>
 #include <raids/ev_service.h>
 #include <sassrv/ev_rv_client.h>
-#endif
 #include <raims/transport.h>
 #include <raims/session.h>
 #include <raims/ev_tcp_transport.h>
@@ -897,28 +897,27 @@ TransportRoute::get_tport_service_host( ConfigTree::Transport &tport,
   }
 }
 
-/* <type>_create_listener / <type>_create_connection factory lookup.  On
- * linux the built in protocols (rv, nats, redis) and any plugin loaded with
- * the "library:" config resolve through dlsym( RTLD_DEFAULT ).  On windows
- * the exe is linked statically and does not export its own symbols, so the
- * built in ones come from this table; plugins still go through dlsym (a
- * LoadLibrary/GetProcAddress shim in raikv). */
+/* <type>_create_listener / <type>_create_connection factory lookup.  The
+ * built in protocols (rv, nats, redis) come from this table on linux and
+ * windows.  Loading other protocols from a shared library ("library:" config
+ * and dlsym) is not used at the moment and is commented out. */
 static void *
 find_ipc_factory( const char *func_name ) noexcept
 {
-#if defined( _MSC_VER ) || defined( __MINGW32__ )
   static const struct { const char *name; void *fn; } builtin[] = {
     { "nats_create_listener",   (void *) nats_create_listener },
     { "redis_create_listener",  (void *) redis_create_listener },
     { "rv_create_connection",   (void *) rv_create_connection },
     { "nats_create_connection", (void *) nats_create_connection },
+    { "redis_create_connection", (void *) redis_create_connection },
+    { "redis_listener_param",   (void *) redis_listener_param },
     { NULL, NULL }
   };
   for ( int i = 0; builtin[ i ].name != NULL; i++ )
     if ( ::strcmp( builtin[ i ].name, func_name ) == 0 )
       return builtin[ i ].fn;
-#endif
-  return dlsym( RTLD_DEFAULT, func_name );
+  /*return dlsym( RTLD_DEFAULT, func_name );*/
+  return NULL;
 }
 
 bool
@@ -968,6 +967,29 @@ TransportRoute::create_ipc_listener( ConfigTree::Transport &tport ) noexcept
   else
     l->set_prefix( "", 0 );
   l->set_service( rv_host, rv_service );
+  /* optional <type>_listener_param( listener, argc, argv ):  the route fields
+   * of the tport as name, value pairs and the host id of this process, for
+   * protocol options that are not known here (redis: envelope, ...) */
+  char param_name[ 256 ];
+  ::snprintf( param_name, sizeof( param_name ), "%s_listener_param",
+              tport.type.val );
+  void * pf = find_ipc_factory( param_name );
+  if ( pf != NULL ) {
+    const char * argv[ 130 ];
+    int          argc = 0;
+    char         host_id[ 16 ];
+    for ( ConfigTree::StringPair *p = tport.route.hd; p != NULL; p = p->next ) {
+      argv[ argc++ ] = p->name.val;
+      argv[ argc++ ] = p->value.val;
+      if ( argc == 128 ) break;
+    }
+    size_t n = TransportRvHost::ip4_hex_string( this->user_db.host_id,
+                                                host_id );
+    host_id[ n ] = '\0';
+    argv[ argc++ ] = "host_id";
+    argv[ argc++ ] = host_id;
+    ((void (*)( EvTcpListen *, int, const char ** )) pf)( l, argc, argv );
+  }
   return this->start_listener( l, tport );
 }
 

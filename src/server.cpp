@@ -8,8 +8,8 @@
 #include <errno.h>
 #if defined( _MSC_VER ) || defined( __MINGW32__ )
 #include <raikv/win.h>
-#else
-#include <dlfcn.h>
+/*#else
+#include <dlfcn.h>*/
 #endif
 #include <raikv/logger.h>
 #include <raims/parse_config.h>
@@ -275,6 +275,8 @@ main( int argc, const char *argv[] )
   if ( tree == NULL || ! init_pass( tree, pwd, cfg ) )
     return 1;
 
+  /* shared library loading is not used at the moment, the transports are
+   * built in (find_ipc_factory in transport.cpp)
   bool dll_missing = false;
   for ( ConfigTree::Parameters *p = tree->library.hd; p != NULL; p = p->next ) {
     for ( ConfigTree::StringPair *l = p->list.hd; l != NULL; l = l->next ) {
@@ -287,6 +289,7 @@ main( int argc, const char *argv[] )
   }
   if ( dll_missing )
     return 1;
+  */
   if ( log_file != NULL )
     tree->parameters.set( st, P_LOG_FILE, log_file );
   else

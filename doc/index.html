@@ -2740,6 +2740,214 @@ defined as a value in the config files (example: map: "sysv:raikv.shm").</p>
 <p>If the network is specified, then starting the Redis service will also join
 the network.  A network format is as described in <a href="#service_and_networks">Services and Networks</a>.</p>
 </div>
+<div class="paragraph">
+<p>A protocol error is answered with <code>-ERR Protocol error</code> and the connection is
+closed, as a redis-server does.  A person typing commands can send <code>debug
+connection</code> first, then a mistake is ignored and the connection stays open.</p>
+</div>
+<div class="sect3">
+<h4 id="_redis_commands_over_the_network">Redis commands over the network</h4>
+<div class="paragraph">
+<p>The data commands can also be sent to a cache somewhere else in the network
+instead of a shared memory segment.  A Redis listener with <code>envelope</code> set
+publishes the commands of its clients (the client end).  A Redis transport
+with <code>connect</code> (the cache end) sends them to a redis-server or a ds_server and
+publishes the replies.  The server runs unchanged.  One cache serves a db.</p>
+</div>
+<div class="paragraph">
+<p>Example <code>tport_myredis.yaml</code>, the client end:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>  tport: myredis
+  type: redis
+  route:
+    listen: *
+    port: 6379
+    envelope: true</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Example <code>tport_mycache.yaml</code>, the cache end, started with <code>mycache.connect</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>  tport: mycache
+  type: redis
+  route:
+    connect: localhost
+    port: 6380</pre>
+</div>
+</div>
+<table class="tableblock frame-all grid-cols stripes-even fit-content">
+<colgroup>
+<col>
+<col>
+<col>
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Field</th>
+<th class="tableblock halign-left valign-top">Default</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">envelope</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">false</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Listener: forward data commands to a cache</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">reply_timeout</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">10</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Listener: seconds to wait for a reply, 0 is no limit, not used for blocking commands</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">keepalive</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">30</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Listener: seconds between keep alives of a client</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">connect</p></td>
+<td class="tableblock halign-left valign-top"></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cache end: address of the redis-server</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">port</p></td>
+<td class="tableblock halign-left valign-top"></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cache end: port of the redis-server</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">db</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cache end: dbs served, a number, a range <code>0-3</code> or a list <code>0,2</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">shared</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">false</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cache end: all clients use one connection to the server</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">session_timeout</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">100</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cache end: seconds without a command or keep alive before a client&#8217;s connection is closed</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">redis_username</p></td>
+<td class="tableblock halign-left valign-top"></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cache end: sent with AUTH on every connection to the server</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">redis_password</p></td>
+<td class="tableblock halign-left valign-top"></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cache end: sent with AUTH on every connection to the server</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>A command is published as the RESP string the client sent, with a reply
+subject, where <code>&lt;host&gt;</code> is the host id of the client end and <code>&lt;client&gt;</code>
+identifies the connection:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>  _redis._db&lt;N&gt;.&lt;host&gt;.&lt;client&gt;         a command for db N
+  _redis._all.&lt;host&gt;.&lt;client&gt;           a command that is not for one db (flushall, info, ...)
+  _redis._INBOX.&lt;host&gt;.&lt;client&gt;.&lt;seq&gt;   the reply</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>An empty message on the command subject is a keep alive.  A client that sends
+keep alives has its own connection to the server at the cache end, which is
+needed for <code>multi</code>, <code>watch</code> and the blocking commands.  A publisher that does
+not uses a connection shared with others, where these commands are answered
+with <code>-ERR unsupported on shared connection</code>.  With <code>shared: true</code> all clients
+use the shared connection.  When a client closes, <code>quit</code> is published and its
+connection at the cache end is closed; if that message is lost the connection
+is closed after <code>session_timeout</code>.</p>
+</div>
+<div class="paragraph">
+<p>These are answered by the client end and not forwarded:  <code>select</code> (it changes
+the subject), <code>auth</code> (always OK, the cache end logs in to the server),
+<code>hello</code> (protocol 2 only), <code>quit</code>, and the pub/sub commands, which work as
+without <code>envelope</code>.  Channel names that start with <code>_</code> are reserved when
+<code>envelope</code> is set.</p>
+</div>
+<div class="paragraph">
+<p>The client stays connected when the cache has a problem, the command is
+answered with an error:</p>
+</div>
+<table class="tableblock frame-all grid-cols stripes-even fit-content">
+<colgroup>
+<col>
+<col>
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Error</th>
+<th class="tableblock halign-left valign-top">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">-ERR cache unavailable</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No cache is subscribed for the db, the command was not sent</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">-ERR cache lost</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The cache lost the server before the reply, the command may have run</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">-ERR cache timeout</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No reply within <code>reply_timeout</code>, the command may have run</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>A message that is not one whole RESP command is not sent to the server.  The
+cache end answers <code>-ERR Protocol error</code> and, as a redis-server would, closes
+the connection of that client if it has its own.</p>
+</div>
+<div class="paragraph">
+<p>Limits:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>The order of commands is kept within one db.  A client that pipelines
+commands for two dbs, or for a db and a command like <code>flushall</code>, without
+waiting for the replies can have them run in a different order when the
+network has more than one path.</p>
+</li>
+<li>
+<p>After a cache is lost, a <code>watch</code> or an open <code>multi</code> of a client is gone
+without another signal than the errors above.</p>
+</li>
+<li>
+<p>A peer that has just joined the network answers <code>cache unavailable</code> until it
+has learned the subscriptions of the cache end, a few seconds.</p>
+</li>
+<li>
+<p>The commands that subscribe, <code>monitor</code>, <code>sync</code> and <code>client reply</code> are not
+forwarded.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Clients of the other protocols can use the same subjects when they have the
+same service (<code>service: redis</code> on a NATS transport, or <code>use_service_prefix:
+false</code>): publish a command with a reply subject to get the reply, without one
+to send and forget, and publish empty messages to keep a session.  These
+clients are not authenticated, anything that can connect one can send
+<code>flushall</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>  $ nats request _db0.mysession $'*2\r\n$3\r\nGET\r\n$1\r\nk\r\n'</pre>
+</div>
+</div>
+</div>
 </div>
 <div class="sect2">
 <h3 id="telnet">Telnet</h3>
