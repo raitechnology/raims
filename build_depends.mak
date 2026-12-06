@@ -1,8 +1,8 @@
 openpgm_st_dep := 5.7
-sassrv_dep := 1.49
+sassrv_dep := 1.50
 natsmd_dep := 1.39
 raids_dep := 1.39
-raikv_dep := 1.47
+raikv_dep := 1.48
 h3lib_dep := 4.1
 linecook_dep := 1.6
 raimd_dep := 1.36
