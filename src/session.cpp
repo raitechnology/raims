@@ -172,6 +172,14 @@ SessionMgr::load_parameters( void ) noexcept
            rate                = this->poll.blocked_read_rate,
            max_buf             = this->poll.max_write_buffer,
            stall               = this->poll.stall_window_ns;
+  uint64_t ping_timeout_ns    = this->user_db.ping_timeout_ns,
+           ping_fail_count    = this->user_db.ping_fail_count,
+           ping_drop_count    = this->user_db.ping_drop_count,
+           ping_backoff       = this->user_db.ping_backoff;
+  bool     ping_scan          = this->user_db.ping_scan_on_timeout,
+           ping_defer         = this->user_db.ping_defer_syncing;
+  uint64_t peer_hold_peers    = this->user_db.peer_hold_peers;
+  bool     peer_hold_churn    = this->user_db.peer_hold_churn;
   uint32_t tcp_conn_timeout    = this->tcp_connect_timeout;
   bool ipv4_only     = false,
        ipv6_only     = false,
@@ -201,6 +209,14 @@ SessionMgr::load_parameters( void ) noexcept
        ! this->ld_bytes( P_MAX_WRITE_BUFFER, max_buf ) ||
        ! this->ld_nanos( P_BLOCKED_STALL_WINDOW, stall ) ||
        ! this->ld_bool( R_NO_FAKEIP, this->no_fakeip ) ||
+       ! this->ld_nanos( P_PING_TIMEOUT, ping_timeout_ns ) ||
+       ! this->ld_bytes( P_PING_FAIL_COUNT, ping_fail_count ) ||
+       ! this->ld_bytes( P_PING_DROP_COUNT, ping_drop_count ) ||
+       ! this->ld_bytes( P_PING_BACKOFF, ping_backoff ) ||
+       ! this->ld_bool( P_PING_SCAN_ON_TIMEOUT, ping_scan ) ||
+       ! this->ld_bool( P_PING_DEFER_SYNCING, ping_defer ) ||
+       ! this->ld_bytes( P_PEER_HOLD_PEERS, peer_hold_peers ) ||
+       ! this->ld_bool( P_PEER_HOLD_CHURN, peer_hold_churn ) ||
        ! this->ld_bool( R_NO_MCAST, this->no_mcast ) )
     return false;
 
@@ -216,6 +232,10 @@ SessionMgr::load_parameters( void ) noexcept
   this->poll.blocked_read_rate = rate;
   this->poll.max_write_buffer  = max_buf;
   this->poll.stall_window_ns   = stall;
+  this->user_db.set_ping_params( ping_timeout_ns, ping_fail_count,
+                                 ping_drop_count, ping_backoff,
+                                 ping_scan, ping_defer );
+  this->user_db.set_peer_hold_params( peer_hold_peers, peer_hold_churn );
 
   ConfigTree::ParametersList &plist = this->tree.parameters;
   ConfigTree::ParametersList &ulist = this->user.parameters;
@@ -289,6 +309,14 @@ SessionMgr::reload_parameters( void ) noexcept
            tmp_stall_window         = this->poll.stall_window_ns,
            tmp_idle                 = this->idle_busy,
            tmp_limit                = this->user_db.peer_dist.path_limit;
+  uint64_t tmp_ping_timeout_ns = this->user_db.ping_timeout_ns,
+           tmp_ping_fail_count = this->user_db.ping_fail_count,
+           tmp_ping_drop_count = this->user_db.ping_drop_count,
+           tmp_ping_backoff    = this->user_db.ping_backoff;
+  bool     tmp_ping_scan       = this->user_db.ping_scan_on_timeout,
+           tmp_ping_defer      = this->user_db.ping_defer_syncing;
+  uint64_t tmp_peer_hold_peers = this->user_db.peer_hold_peers;
+  bool     tmp_peer_hold_churn = this->user_db.peer_hold_churn;
   uint32_t tmp_tcp_conn_timeout     = this->tcp_connect_timeout;
   bool     tmp_want_msg_loss        = this->want_msg_loss_errors,
            tmp_no_fakeip            = this->no_fakeip,
@@ -315,6 +343,14 @@ SessionMgr::reload_parameters( void ) noexcept
        ! this->ld_bytes( P_MAX_WRITE_BUFFER, tmp_max_write_buffer ) ||
        ! this->ld_nanos( P_BLOCKED_STALL_WINDOW, tmp_stall_window ) ||
        ! this->ld_bool( R_NO_FAKEIP, tmp_no_fakeip ) ||
+       ! this->ld_nanos( P_PING_TIMEOUT, tmp_ping_timeout_ns ) ||
+       ! this->ld_bytes( P_PING_FAIL_COUNT, tmp_ping_fail_count ) ||
+       ! this->ld_bytes( P_PING_DROP_COUNT, tmp_ping_drop_count ) ||
+       ! this->ld_bytes( P_PING_BACKOFF, tmp_ping_backoff ) ||
+       ! this->ld_bool( P_PING_SCAN_ON_TIMEOUT, tmp_ping_scan ) ||
+       ! this->ld_bool( P_PING_DEFER_SYNCING, tmp_ping_defer ) ||
+       ! this->ld_bytes( P_PEER_HOLD_PEERS, tmp_peer_hold_peers ) ||
+       ! this->ld_bool( P_PEER_HOLD_CHURN, tmp_peer_hold_churn ) ||
        ! this->ld_bool( R_NO_MCAST, tmp_no_mcast ) )
     return false;
 
@@ -404,6 +440,31 @@ SessionMgr::reload_parameters( void ) noexcept
   if ( tmp_stall_window != this->poll.stall_window_ns ) {
     this->poll.stall_window_ns = tmp_stall_window;
     printf( "stall_window %lu ns\n", (long unsigned) tmp_stall_window );
+  }
+  if ( tmp_ping_timeout_ns != this->user_db.ping_timeout_ns ||
+       tmp_ping_fail_count != this->user_db.ping_fail_count ||
+       tmp_ping_drop_count != this->user_db.ping_drop_count ||
+       tmp_ping_backoff    != this->user_db.ping_backoff ||
+       tmp_ping_scan       != this->user_db.ping_scan_on_timeout ||
+       tmp_ping_defer      != this->user_db.ping_defer_syncing ) {
+    this->user_db.set_ping_params( tmp_ping_timeout_ns, tmp_ping_fail_count,
+                                   tmp_ping_drop_count, tmp_ping_backoff,
+                                   tmp_ping_scan, tmp_ping_defer );
+    printf( "ping_timeout %lu ns, ping_fail_count %u, ping_drop_count %u, "
+            "ping_backoff %u, ping_scan_on_timeout %s, "
+            "ping_defer_while_syncing %s\n",
+            (long unsigned) this->user_db.ping_timeout_ns,
+            this->user_db.ping_fail_count, this->user_db.ping_drop_count,
+            this->user_db.ping_backoff,
+            this->user_db.ping_scan_on_timeout ? "true" : "false",
+            this->user_db.ping_defer_syncing ? "true" : "false" );
+  }
+  if ( tmp_peer_hold_peers != this->user_db.peer_hold_peers ||
+       tmp_peer_hold_churn != this->user_db.peer_hold_churn ) {
+    this->user_db.set_peer_hold_params( tmp_peer_hold_peers, tmp_peer_hold_churn );
+    printf( "peer_hold_peers %u, peer_hold_churn %s\n",
+            this->user_db.peer_hold_peers,
+            this->user_db.peer_hold_churn ? "true" : "false" );
   }
 
   return true;
@@ -677,6 +738,14 @@ SessionMgr::start( void ) noexcept
   printf( "%s: %" PRIu64 " bytes\n", P_BLOCKED_READ_RATE, this->poll.blocked_read_rate );
   printf( "%s: %" PRIu64 " bytes\n", P_MAX_WRITE_BUFFER, this->poll.max_write_buffer );
   printf( "%s: %" PRIu64 " secs\n", P_BLOCKED_STALL_WINDOW, ns_to_sec( this->poll.stall_window_ns ) );
+  printf( "%s: %" PRIu64 " secs\n", P_PING_TIMEOUT, ns_to_sec( this->user_db.ping_timeout_ns ) );
+  printf( "%s: %u\n", P_PING_FAIL_COUNT, this->user_db.ping_fail_count );
+  printf( "%s: %u\n", P_PING_DROP_COUNT, this->user_db.ping_drop_count );
+  printf( "%s: %u\n", P_PING_BACKOFF, this->user_db.ping_backoff );
+  printf( "%s: %s\n", P_PING_SCAN_ON_TIMEOUT, this->user_db.ping_scan_on_timeout ? "true" : "false" );
+  printf( "%s: %s\n", P_PING_DEFER_SYNCING, this->user_db.ping_defer_syncing ? "true" : "false" );
+  printf( "%s: %s\n", P_PEER_HOLD_CHURN, this->user_db.peer_hold_churn ? "true" : "false" );
+  printf( "%s: %u\n", P_PEER_HOLD_PEERS, this->user_db.peer_hold_peers );
   printf( "%s: %s\n", R_NO_MCAST, this->no_mcast ? "true" : "false" );
   printf( "%s: %s\n", R_NO_FAKEIP, this->no_fakeip ? "true" : "false" );
 

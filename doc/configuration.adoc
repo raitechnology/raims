@@ -237,6 +237,14 @@ The "parameters:" structure is optional and not necessary to define them.
 | blocked_read_rate   | bytes    | 25 MB   | Read rate allowed while blocked on writes
 | max_write_buffer    | bytes    | 256 MB  | Hard cap on a single leg's write buffer
 | blocked_stall_window| time     | 3 secs  | Zero-write-progress time before a wedged leg is dropped
+| ping_timeout        | time     | 5 secs  | Timeout of a peer ping sent after an adjacency request times out
+| ping_fail_count     | count    | 3       | Consecutive ping misses before a timeout is logged and forces an adjacency scan
+| ping_drop_count     | count    | 6       | Consecutive ping misses before the peer is dropped
+| ping_backoff        | count    | 3       | Times the ping timeout doubles on consecutive misses
+| ping_scan_on_timeout| boolean  | true    | A ping timeout forces the full adjacency inconsistency scan
+| ping_defer_while_syncing | boolean | false | Ping misses are not counted while adjacency records are unresolved
+| peer_hold_churn     | boolean  | false   | While the topology is still changing (adds or convergence) ping misses do not count and peers are not dropped for missed pings or heartbeats
+| peer_hold_peers     | count    | 0       | Scale that hold by the number of peers divided by this (0 = fixed)
 | idle_busy           | count    | 8       | Busy wait loop count
 | working_directory   | dirname  | none    | Switch to directory when in daemon mode
 |=============================================
@@ -258,6 +266,22 @@ The "parameters:" structure is optional and not necessary to define them.
   connected peers.  A link is not active when a heartbeat is missed for
   1.5 times this interval.  The link is reactivated when a heartbeat is
   received.
+
+- ping_timeout, ping_fail_count, ping_drop_count, ping_backoff,
+  ping_scan_on_timeout, ping_defer_while_syncing -- A ping with a timeout is
+  sent to a peer when an adjacency request to it times out.  The ping is
+  re-armed after ping_timeout, doubled for each consecutive miss up to
+  ping_backoff times.  After ping_fail_count consecutive misses the timeout
+  is logged and, when ping_scan_on_timeout is set, the next convergence runs
+  the full adjacency inconsistency scan.  After more than ping_drop_count
+  misses the peer is dropped.  When ping_defer_while_syncing is set, misses
+  are not counted while this node still has unresolved adjacency records.
+
+- peer_hold_churn, peer_hold_peers -- An orphaned peer is not dropped until a
+  quarter of the heartbeat timeout has passed since the last peer was added.
+  With peer_hold_churn the window also restarts on every convergence, and
+  while it is running ping misses are not counted and no peer is dropped.
+  peer_hold_peers scales the window by the number of peers.
 
 - timestamp -- When set to GMT, the time stamps are not offset by the local
   timezone.

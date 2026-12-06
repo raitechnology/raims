@@ -54,6 +54,14 @@ UserDB::UserDB( EvPoll &p,  ConfigTree::User &u,  ConfigTree::Service &s,
   this->host_id = make_host_id( u );
   this->bridge_id.nonce.seed_random();    /* random nonce */
   ::memset( this->msg_send_counter, 0, sizeof( this->msg_send_counter ) );
+  this->ping_timeout_ns       = PING_DEFAULT_TIMEOUT_NS;
+  this->ping_fail_count       = PING_DEFAULT_FAIL_COUNT;
+  this->ping_drop_count       = PING_DEFAULT_DROP_COUNT;
+  this->ping_backoff          = PING_DEFAULT_BACKOFF;
+  this->ping_scan_on_timeout  = true;
+  this->ping_defer_syncing    = false;
+  this->peer_hold_peers        = 0;
+  this->peer_hold_churn        = false;
 }
 
 bool
@@ -534,6 +542,38 @@ UserDB::release( void ) noexcept
 }
 
 void
+UserDB::set_ping_params( uint64_t timeout_ns,  uint64_t fail_count,
+                         uint64_t drop_count,  uint64_t backoff,
+                         bool scan_on_timeout,  bool defer_syncing ) noexcept
+{
+  if ( timeout_ns == 0 )
+    timeout_ns = PING_DEFAULT_TIMEOUT_NS;
+  if ( fail_count == 0 || fail_count > MAX_PING_COUNT )
+    fail_count = PING_DEFAULT_FAIL_COUNT;
+  if ( drop_count > MAX_PING_COUNT )
+    drop_count = MAX_PING_COUNT;
+  if ( drop_count < fail_count )
+    drop_count = fail_count;
+  if ( backoff > MAX_PING_BACKOFF )
+    backoff = MAX_PING_BACKOFF;
+  this->ping_timeout_ns      = timeout_ns;
+  this->ping_fail_count      = (uint32_t) fail_count;
+  this->ping_drop_count      = (uint32_t) drop_count;
+  this->ping_backoff         = (uint32_t) backoff;
+  this->ping_scan_on_timeout = scan_on_timeout;
+  this->ping_defer_syncing   = defer_syncing;
+}
+
+void
+UserDB::set_peer_hold_params( uint64_t hold_peers,  bool hold_churn ) noexcept
+{
+  if ( hold_peers > 0xffffffffULL )
+    hold_peers = 0xffffffffULL;
+  this->peer_hold_peers = (uint32_t) hold_peers;
+  this->peer_hold_churn = hold_churn;
+}
+
+void
 UserDB::check_user_timeout( uint64_t current_mono_time,
                             uint64_t current_time ) noexcept
 {
@@ -564,7 +604,8 @@ UserDB::check_user_timeout( uint64_t current_mono_time,
     this->adj_queue.pop();
     if ( n->is_set( AUTHENTICATED_STATE ) ) {
       if ( ! n->test_set( PING_STATE ) ) {
-        n->ping_mono_time = current_mono_time;
+        n->ping_mono_time  = current_mono_time;
+        n->ping_timeout_ns = this->ping_ival( *n );
         this->ping_queue.push( n );
         this->send_ping_request( *n );
       }
@@ -591,20 +632,32 @@ UserDB::check_user_timeout( uint64_t current_mono_time,
       n->clear( PING_STATE );
       n = NULL;
     }
-    else if ( ++n->ping_fail_count >= 3 ) {
+    else if ( ( this->ping_defer_syncing &&
+                ! this->adjacency_unknown.is_empty() ) ||
+              ( this->peer_hold_churn &&
+                ! this->peer_drop_allowed( current_mono_time ) ) ) {
+      /* adjacency is unresolved or the topology is still changing, the
+       * reply may be behind it: this miss does not count */
+      if ( debug_usr )
+        n->printf( "ping request deferred\n" );
+    }
+    else if ( ++n->ping_fail_count >= this->ping_fail_count ) {
       /*if ( debug_usr )*/
         n->printf( "ping request timeout (%s)\n",
              n->primary( *this )->inbox_route_str( buf, sizeof( buf ) ) );
-      if ( n->ping_fail_count > 6 && this->adjacency_unknown.is_empty() ) {
+      if ( n->ping_fail_count > this->ping_drop_count &&
+           this->adjacency_unknown.is_empty() &&
+           this->peer_drop_allowed( current_mono_time ) ) {
         n->clear( PING_STATE );
         this->remove_authenticated( *n, BYE_PING );
         n = NULL;
       }
-      else
+      else if ( this->ping_scan_on_timeout )
         req_timeout = true;
     }
     if ( n != NULL ) {
-      n->ping_mono_time = current_mono_time;
+      n->ping_mono_time  = current_mono_time;
+      n->ping_timeout_ns = this->ping_ival( *n );
       this->ping_queue.push( n );
       this->send_ping_request( *n );
     }
@@ -622,6 +675,17 @@ UserDB::check_user_timeout( uint64_t current_mono_time,
       break;
     this->events.hb_timeout( n->uid );
     n->hb_miss++;
+    if ( this->peer_hold_churn && ! this->peer_drop_allowed( current_mono_time ) ) {
+      /* the topology is still changing, hold the peer and check again */
+      if ( debug_usr )
+        n->printe( "no heartbeat detected in interval %u (%.1fsecs), held\n",
+                   n->hb_interval,
+                   (double) ( current_mono_time - n->hb_mono_time ) / SEC_TO_NS );
+      this->hb_queue.pop();
+      n->hb_mono_time = current_mono_time - sec_to_ns( n->hb_interval + 1 );
+      this->hb_queue.push( n );
+      continue;
+    }
     n->printe( "no heartbeat detected in interval %u (%.1fsecs), dropping\n",
                n->hb_interval,
                (double) ( current_mono_time - n->hb_mono_time ) / SEC_TO_NS );
@@ -796,7 +860,7 @@ UserDB::find_inconsistent( uint64_t current_mono_time,
                this->peer_dist.found_inconsistency?"t":"f" );*/
       this->send_adjacency_request( *n, DIJKSTRA_SYNC_REQ );
     }
-    else if ( n->ping_fail_count >= 3 ) {
+    else if ( n->ping_fail_count >= this->ping_fail_count ) {
       m = NULL;
       state = AdjDistance::UID_ORPHANED;
     }
@@ -807,7 +871,8 @@ UserDB::find_inconsistent( uint64_t current_mono_time,
     ns  = n->start_mono_time + hb_timeout_ns; /* if hb and still orphaned */
     ns1 = n->orphaned_mono_time + n->orphaned_count * SEC_TO_NS;
     ns2 = this->start_mono_time + hb_timeout_ns;
-    ns3 = this->last_add_mono + hb_timeout_ns / 4;
+    ns3 = ( this->peer_hold_churn ? this->churn_hold_mono()
+                                  : this->last_add_mono + hb_timeout_ns / 4 );
 
     if ( this->adjacency_unknown.is_empty() &&
          ns  < current_mono_time &&

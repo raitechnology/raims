@@ -15,6 +15,12 @@
 namespace rai {
 namespace ms {
 
+static const uint64_t PING_DEFAULT_TIMEOUT_NS = 5000000000ULL; /* 5 secs */
+static const uint32_t PING_DEFAULT_FAIL_COUNT = 3, /* misses before a ping timeout */
+                      PING_DEFAULT_DROP_COUNT = 6, /* misses before a peer is dropped */
+                      PING_DEFAULT_BACKOFF    = 3, /* timeout doublings on consecutive misses */
+                      MAX_PING_COUNT          = 64,
+                      MAX_PING_BACKOFF        = 16; /* timeout doublings allowed */
 static const uint32_t HB_DEFAULT_INTERVAL = 10, /* seconds */
                       DEFAULT_RELIABILITY = 15; /* seconds */
 /* random ms mod for pending peer add request (65ms) */
@@ -290,6 +296,7 @@ struct UserBridge : public UserStateTest<UserBridge> {
                      subs_mono_time,      /* time subs reqeust sent */
                      sub_recv_mono_time,  /* time subscription reqeust recv */
                      ping_mono_time,      /* time start in ping state */
+                     ping_timeout_ns,     /* timeout armed for this ping */
                      round_trip_time,     /* ping/pong */
                      min_rtt,             /* ping pong min rt time */
                      ping_send_time,      /* track ping times */
@@ -435,7 +442,7 @@ struct UserBridge : public UserStateTest<UserBridge> {
     return this->throttle_request( inc, this->mesh_req_throttle, cur_mono );
   }
   uint64_t ping_timeout( void ) const {
-    return this->ping_mono_time + sec_to_ns( 5 );
+    return this->ping_mono_time + this->ping_timeout_ns;
   }
   static bool is_ping_older( UserBridge *r1,  UserBridge *r2 ) {
     return r1->ping_timeout() > r2->ping_timeout();
@@ -614,6 +621,14 @@ struct UserDB {
                         next_ping_uid,
                         host_id,
                         bloom_fail_cnt;
+  uint32_t              ping_fail_count,  /* misses before a ping timeout counts */
+                        ping_drop_count,  /* misses before a peer is dropped */
+                        ping_backoff;     /* timeout doublings on consecutive misses */
+  bool                  ping_scan_on_timeout, /* a timeout forces find_inconsistent */
+                        ping_defer_syncing;   /* ignore timeouts while adjacency is unresolved */
+  uint64_t              ping_timeout_ns;  /* ping timeout before backoff */
+  uint32_t              peer_hold_peers;  /* scale the churn hold by peers / this, 0 = fixed */
+  bool                  peer_hold_churn;  /* hold peer drops while the topology is changing */
   uint64_t              send_peer_seqno, /* a unique seqno for peer multicast */
                         link_state_seqno,/* seqno of adjacency updates */
                         link_state_sum,  /* sum of all link state seqno */
@@ -840,6 +855,34 @@ struct UserDB {
   bool recv_mcast_sync_result( MsgFramePublish &pub,  UserBridge &n,
                                const MsgHdrDecoder &dec ) noexcept;
   void interval_ping( uint64_t curr_mono,  uint64_t curr_time ) noexcept;
+  void set_ping_params( uint64_t timeout_ns,  uint64_t fail_count,
+                        uint64_t drop_count,  uint64_t backoff,
+                        bool scan_on_timeout,  bool defer_syncing ) noexcept;
+  void set_peer_hold_params( uint64_t hold_peers,  bool hold_churn ) noexcept;
+  /* peers are not dropped while the topology is still changing: the window is
+   * a quarter of the heartbeat timeout, scaled by the number of peers */
+  uint64_t churn_hold_mono( void ) const noexcept {
+    uint64_t t    = this->last_add_mono,
+             hold = ( sec_to_ns( this->hb_interval * 2 ) + sec_to_ns( 1 ) ) / 4;
+    if ( this->converge_mono > t )
+      t = this->converge_mono;
+    if ( this->peer_hold_peers != 0 && this->uid_auth_count > this->peer_hold_peers )
+      hold *= this->uid_auth_count / this->peer_hold_peers;
+    return t + hold;
+  }
+  /* whether a peer may be dropped, and ping misses may count: false while
+   * the topology is still changing when peer_hold_churn is set */
+  bool peer_drop_allowed( uint64_t current_mono_time ) const noexcept {
+    return ! this->peer_hold_churn || current_mono_time >= this->churn_hold_mono();
+  }
+  /* the ping timeout, doubled for each consecutive miss up to ping_backoff */
+  uint64_t ping_ival( const UserBridge &n ) const noexcept {
+    uint64_t ival  = this->ping_timeout_ns,
+              shift = this->ping_backoff;
+    if ( shift > n.ping_fail_count )
+      shift = n.ping_fail_count;
+    return ival << shift;
+  }
   void send_ping_request( UserBridge &n ) noexcept;
   bool recv_ping_request( MsgFramePublish &pub,  UserBridge &n,
                           const MsgHdrDecoder &dec,

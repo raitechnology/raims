@@ -1381,6 +1381,54 @@ tcp_noencrypt: true</pre>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Zero-write-progress time before a wedged leg is dropped</p></td>
 </tr>
 <tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ping_timeout</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">5 secs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Timeout of a peer ping sent after an adjacency request times out</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ping_fail_count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">3</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Consecutive ping misses before a timeout is logged and forces an adjacency scan</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ping_drop_count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">6</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Consecutive ping misses before the peer is dropped</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ping_backoff</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">3</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Times the ping timeout doubles on consecutive misses</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ping_scan_on_timeout</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">boolean</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">true</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">A ping timeout forces the full adjacency inconsistency scan</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ping_defer_while_syncing</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">boolean</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">false</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Ping misses are not counted while adjacency records are unresolved</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">peer_hold_churn</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">boolean</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">false</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">While the topology is still changing (adds or convergence) ping misses do not count and peers are not dropped for missed pings or heartbeats</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">peer_hold_peers</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Scale that hold by the number of peers divided by this (0 = fixed)</p></td>
+</tr>
+<tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">idle_busy</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">8</p></td>
@@ -1417,6 +1465,24 @@ in <a href="#pub_window">Publish sequence window</a>.</p>
 connected peers.  A link is not active when a heartbeat is missed for
 1.5 times this interval.  The link is reactivated when a heartbeat is
 received.</p>
+</li>
+<li>
+<p>ping_timeout, ping_fail_count, ping_drop_count, ping_backoff,
+ping_scan_on_timeout, ping_defer_while_syncing&#8201;&#8212;&#8201;A ping with a timeout is
+sent to a peer when an adjacency request to it times out.  The ping is
+re-armed after ping_timeout, doubled for each consecutive miss up to
+ping_backoff times.  After ping_fail_count consecutive misses the timeout
+is logged and, when ping_scan_on_timeout is set, the next convergence runs
+the full adjacency inconsistency scan.  After more than ping_drop_count
+misses the peer is dropped.  When ping_defer_while_syncing is set, misses
+are not counted while this node still has unresolved adjacency records.</p>
+</li>
+<li>
+<p>peer_hold_churn, peer_hold_peers&#8201;&#8212;&#8201;An orphaned peer is not dropped until a
+quarter of the heartbeat timeout has passed since the last peer was added.
+With peer_hold_churn the window also restarts on every convergence, and
+while it is running ping misses are not counted and no peer is dropped.
+peer_hold_peers scales the window by the number of peers.</p>
 </li>
 <li>
 <p>timestamp&#8201;&#8212;&#8201;When set to GMT, the time stamps are not offset by the local
@@ -2749,8 +2815,9 @@ connection</code> first, then a mistake is ignored and the connection stays open
 <h4 id="_redis_commands_over_the_network">Redis commands over the network</h4>
 <div class="paragraph">
 <p>The data commands can also be sent to a cache somewhere else in the network
-instead of a shared memory segment.  A Redis listener with <code>envelope</code> set
-publishes the commands of its clients (the client end).  A Redis transport
+instead of a shared memory segment.  A Redis listener with <code>envelope</code> set, or
+any Redis listener of a server that has no shared memory segment, publishes
+the commands of its clients (the client end).  A Redis transport
 with <code>connect</code> (the cache end) sends them to a redis-server or a ds_server and
 publishes the replies.  The server runs unchanged.  One cache serves a db.</p>
 </div>
@@ -2795,8 +2862,8 @@ publishes the replies.  The server runs unchanged.  One cache serves a db.</p>
 <tbody>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">envelope</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">false</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Listener: forward data commands to a cache</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">no map: true</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Listener: forward data commands to a cache.  When not set, the commands are forwarded if the server has no shared memory segment and use the segment if it has one</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">reply_timeout</p></td>
@@ -7829,7 +7896,7 @@ messages to connected peers and flush the data in the write queues.</p>
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2023-02-08 22:40:57 -0800
+Last updated 2026-12-04 22:50:13 -0800
 </div>
 </div>
 </body>

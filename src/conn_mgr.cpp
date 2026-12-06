@@ -605,6 +605,7 @@ ConnectMgr::connect( ConnectCtx &ctx ) noexcept
       }
       return true;
     }
+    cl->notify = NULL;
     ctx.client = NULL;
     rte->on_shutdown( *cl, NULL, 0 );
     this->poll.push_free_list( cl );
@@ -648,13 +649,16 @@ ConnectMgr::on_connect( ConnectCtx &ctx ) noexcept
     rte->clear( TPORT_IS_INPROGRESS );
   else
     ctx.ipc_rte->clear( TPORT_IS_INPROGRESS );
-  rte->on_connect( *ctx.client );
+  if ( ctx.client != NULL )
+    rte->on_connect( *ctx.client );
 }
 
 bool
 ConnectMgr::on_shutdown( ConnectCtx &ctx,  const char *msg,
                          size_t len ) noexcept
 {
+  if ( ctx.client == NULL )
+    return true;
   TransportRoute * rte = this->user_db.transport_tab.ptr[ ctx.event_id ];
   rte->on_shutdown( *ctx.client, msg, len );
   if ( ctx.client->sock_err == EV_ERR_CONN_SELF )
@@ -752,8 +756,13 @@ ConnectCtx::reconnect( void ) noexcept
 }
 
 void
-ConnectCtx::on_connect( kv::EvSocket & ) noexcept
+ConnectCtx::on_connect( kv::EvSocket &sock ) noexcept
 {
+  if ( this->client != &sock ) {
+    /* a client this ctx gave up on finished its key exchange late, close it */
+    sock.pushpop( EV_CLOSE, EV_PROCESS );
+    return;
+  }
   this->set_state( CONN_ACTIVE, true );
   this->db.on_connect( *this );
 }
@@ -770,15 +779,19 @@ ConnectCtx::expired( uint64_t cur_time ) noexcept
 }
 
 void
-ConnectCtx::on_shutdown( EvSocket &,  const char *msg,  size_t len ) noexcept
+ConnectCtx::on_shutdown( EvSocket &sock,  const char *msg,  size_t len ) noexcept
 {
+  if ( this->client != &sock ) /* already shutdown */
+    return;
   bool was_connected = ( this->client->bytes_recv > 0 );
 
   if ( ! this->db.on_shutdown( *this, msg, len ) )
     this->set_state( CONN_SHUTDOWN, true );
 
-  if ( this->ipc_rte == NULL )
+  if ( this->ipc_rte == NULL ) {
+    this->client->notify = NULL;
     this->client = NULL;
+  }
   uint64_t cur_time = current_monotonic_time_ns();
   if ( was_connected || this->state == CONN_SHUTDOWN ) {
     this->start_mono_time = cur_time;
