@@ -133,3 +133,82 @@ how active wedged writes are now reaped.
 | `blocked_read_rate`    | bytes | 25 MB    | yes       | (throttles releases) |
 | `max_write_buffer`     | bytes | 256 MB   | yes       | close, MAX_BUFFER    |
 | `blocked_stall_window` | time  | 3 secs   | yes       | close, STALL         |
+
+---
+
+## 2026-12-07 — stale route: a peer dropped before it authenticated left its uid in the transport
+
+Fixes a node that logs `bloom check failed 2` on every route check after a
+rolling restart, with every peer re-syncing its adjacency on each heartbeat,
+until the node is restarted. Seen on 1.53.0-110 in production, where it lasted
+12 hours.
+
+Touches `raims` only: `UserDB::remove_authenticated()` in `src/user_db.cpp`.
+
+Commits: `raims` `build_117` (1.59.0-117).
+
+### Background
+
+A hello or heartbeat from a peer the node has not authenticated yet still gets
+a route. The heartbeat is signed with the peer's hello key, and the handler
+calls `add_inbox_route()` before `on_heartbeat()`, with the comment
+`need an inbox`: the challenge that starts the authentication goes to the
+peer's inbox. `push_user_route()` links the route into the socket's route
+list and `push_connected_user_route()` sets the peer's uid in the transport's
+`uid_connected`. Only `AUTHENTICATED_STATE` is missing until the challenge
+exchange completes.
+
+### Sequence of events
+
+On a node that has just started, with a peer that goes away before it is
+authenticated. Times are from the production log; the node started at 04:43:01.
+
+1. **04:43:02.034** The peer's first heartbeat arrives, before the node has
+   authenticated it. The node logs `i_am false oldest false` and pushes a
+   route for the peer, which sets the peer's uid in `uid_connected`.
+2. **04:43:02.070** The peer is dropped. A neighbour relays the peer's bye,
+   and the node runs `remove_authenticated( BYE_BYE )` for a bridge that never
+   had `AUTHENTICATED_STATE`: `remove auth bye`. That path did not call
+   `pop_source_route()`, and `user_route_reset()` then cleared
+   `IN_ROUTE_LIST_STATE` on routes that stayed linked in the route list.
+3. **04:43:02.077** The connection to the peer closes. `close_source_route()`
+   finds the routes without the flag, logs `not in route list fd 54` and pops
+   them without the bookkeeping `pop_user_route()` does, so the uid stays in
+   `uid_connected`.
+
+From then on `check_blooms()` fails on every check. `update_graph()` has no
+user for that uid and maps it to index 0, so the dead peer is drawn as a link
+to the oldest peer; the adjacency keeps advertising it and every peer re-syncs
+the node's adjacency on each heartbeat. A restart of the node clears it.
+
+The peer's own bye does not do this: `on_bye()` ignores a bye from a peer that
+is not authenticated. It takes a neighbour's relay, which the node accepts once
+it has authenticated that neighbour.
+
+---
+
+### The fix
+
+`remove_authenticated()` now calls `pop_source_route()` for a bridge that was
+never authenticated too, in an `else` branch after the authenticated block.
+The authenticated path is unchanged.
+
+---
+
+### Testing
+
+A topology of 19 nodes, replaying the sequence under gdb. The relayed bye was
+applied by calling `remove_authenticated( BYE_BYE )` on the node, because a
+real relay did not arrive in time in the lab.
+
+- Without the fix, on 1.53.0-110 and 1.58.0-116: `not in route list fd 15`,
+  then 39 and 37 `bloom check failed 2` in 60 seconds, and no `bloom check ok`.
+- With the fix on both: no `not in route list` and no bloom failure, in five
+  runs on 1.58 and one on 1.53.
+- A rolling restart of all 19 nodes ends in `bloom check ok` on every node,
+  with and without the fix. The transient failures while it runs are the same
+  kind on both: 15 on 1.58 without the fix, 7 and 37 on 1.58 with it, 17 on
+  1.53 with it.
+- Mixed fleets, two nodes of one version among 17 of the other, converge in
+  both directions and log only `version diff`. A node still on the old code
+  gets stuck the same way: the fix protects only the node that runs it.

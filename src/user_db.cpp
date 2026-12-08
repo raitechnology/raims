@@ -1918,6 +1918,13 @@ UserDB::remove_authenticated( UserBridge &n,  AuthStage bye ) noexcept
     if ( bye != BYE_CONSOLE )
       send_del = true;
   }
+  else {
+    /* a route pushed by a heartbeat before the peer was authenticated is
+     * linked like any other: pop it too, or user_route_reset() below clears
+     * its IN_ROUTE_LIST_STATE while it stays in the route list, and the close
+     * that follows drops it without the bookkeeping pop_user_route() does */
+    this->pop_source_route( n );
+  }
   if ( n.test_clear( HAS_HB_STATE ) )
     this->uid_hb_count--;
   if ( n.test_clear( IN_HB_QUEUE_STATE ) )
