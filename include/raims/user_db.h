@@ -21,8 +21,11 @@ static const uint32_t PING_DEFAULT_FAIL_COUNT = 3, /* misses before a ping timeo
                       PING_DEFAULT_BACKOFF    = 3, /* timeout doublings on consecutive misses */
                       MAX_PING_COUNT          = 64,
                       MAX_PING_BACKOFF        = 16; /* timeout doublings allowed */
-static const uint32_t MAX_ORPHAN_BACKOFF       = 12; /* dwell doublings allowed */
-static const uint64_t MAX_ORPHAN_SECS          = 3600; /* cap for grace and dwell */
+static const uint32_t MAX_ORPHAN_BACKOFF      = 12; /* dwell doublings allowed */
+static const uint64_t MAX_ORPHAN_SECS         = 3600; /* cap for grace and dwell */
+static const uint32_t MAX_PEER_ADD_RETRIES    = 255; /* peer add attempts after the first */
+static const uint64_t MAX_PEER_ADD_SECS       = 60, /* cap for peer_add_timeout */
+                        MAX_ANNOUNCE_SECS     = 3600; /* cap for adjacency_announce */
 static const uint32_t HB_DEFAULT_INTERVAL = 10, /* seconds */
                       DEFAULT_RELIABILITY = 15; /* seconds */
 /* random ms mod for pending peer add request (65ms) */
@@ -642,6 +645,10 @@ struct UserDB {
   uint64_t              peer_orphan_grace_ns,  /* min age before a peer with no route is dropped */
                         peer_orphan_dwell_ns;  /* time with no route before a peer is dropped */
   uint32_t              peer_orphan_backoff;   /* doublings of the dwell per earlier drop */
+  uint64_t              peer_add_timeout_ns,  /* base wait between attempts to add a peer */
+                        adj_announce_ns,     /* announce adjacency this often, 0 = with heartbeats */
+                        next_announce_mono;  /* when the next announce is due */
+  uint32_t              peer_add_retries;    /* attempts after the first before an add is dropped */
   uint64_t              send_peer_seqno, /* a unique seqno for peer multicast */
                         link_state_seqno,/* seqno of adjacency updates */
                         link_state_sum,  /* sum of all link state seqno */
@@ -874,6 +881,14 @@ struct UserDB {
   void set_peer_hold_params( uint64_t hold_peers,  bool hold_churn ) noexcept;
   void set_orphan_params( uint64_t grace_ns,  uint64_t dwell_ns,
                           uint64_t backoff ) noexcept;
+  void set_converge_params( uint64_t add_timeout_ns,  uint64_t add_retries,
+                            uint64_t announce_ns ) noexcept;
+  /* the whole budget of one pending peer add: each wait grows by peer_add_timeout */
+  uint64_t peer_add_total_ns( void ) const noexcept {
+    uint64_t r = this->peer_add_retries;
+    return this->peer_add_timeout_ns * r * ( r + 1 ) / 2;
+  }
+  void announce_adjacency( uint64_t current_mono_time ) noexcept;
   /* peers are not dropped while the topology is still changing: the window is
    * a quarter of the heartbeat timeout, scaled by the number of peers */
   uint64_t churn_hold_mono( void ) const noexcept {

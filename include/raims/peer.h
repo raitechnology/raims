@@ -110,15 +110,17 @@ struct UserPendingRoute {
   StringVal      user_sv;           /* bridge_nonce belongs to this user */
   uint16_t       request_count;     /* number of times requested */
   PeerSyncReason reason;
+  uint64_t       rq_timeout_ns;     /* base wait between attempts (peer_add_timeout) */
 
   void * operator new( size_t, void *ptr ) { return ptr; }
   void operator delete( void *ptr ) { ::free( ptr ); }
 
   UserPendingRoute( const Nonce &b_nonce,  const PendingUid &puid,
-                    const StringVal &sv,  PeerSyncReason r )
+                    const StringVal &sv,  PeerSyncReason r,
+                    uint64_t timeout_ns = rq_timeout )
     : bridge_nonce( b_nonce ), hd( puid ), tl( &this->hd ), ptr( &this->hd ),
       pending_add_mono( 0 ), request_time_mono( 0 ), pending_seqno( 0 ),
-      user_sv( sv ), request_count( 0 ), reason( r ) {}
+      user_sv( sv ), request_count( 0 ), reason( r ), rq_timeout_ns( timeout_ns ) {}
 
   bool push( const PendingUid &puid ) {
     PendingUid * el;
@@ -139,12 +141,10 @@ struct UserPendingRoute {
         return true;
     return false;
   }
-  static const uint64_t rq_timeout = SEC_TO_NS / 4; /* 250ms */
-  static const uint64_t pending_timeout_total =
-    rq_timeout + rq_timeout * 2 + rq_timeout * 3; /* 250 + 500 + 750 = 1.5s */
+  static const uint64_t rq_timeout = SEC_TO_NS / 4; /* 250ms, the default */
 
   uint64_t pending_timeout( void ) {
-    uint64_t ival_ns = (uint64_t) this->request_count * rq_timeout;
+    uint64_t ival_ns = (uint64_t) this->request_count * this->rq_timeout_ns;
     return this->request_time_mono + ival_ns;
   }
   static bool is_pending_older( UserPendingRoute *r1,  UserPendingRoute *r2 ) {

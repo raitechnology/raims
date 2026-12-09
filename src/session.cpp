@@ -183,6 +183,9 @@ SessionMgr::load_parameters( void ) noexcept
   uint64_t orphan_grace_ns   = this->user_db.peer_orphan_grace_ns,
            orphan_dwell_ns   = this->user_db.peer_orphan_dwell_ns,
            orphan_backoff    = this->user_db.peer_orphan_backoff;
+  uint64_t add_timeout_ns     = this->user_db.peer_add_timeout_ns,
+           add_retries        = this->user_db.peer_add_retries,
+           announce_ns        = this->user_db.adj_announce_ns;
   uint32_t tcp_conn_timeout    = this->tcp_connect_timeout;
   bool ipv4_only     = false,
        ipv6_only     = false,
@@ -223,6 +226,9 @@ SessionMgr::load_parameters( void ) noexcept
        ! this->ld_nanos( P_PEER_ORPHAN_GRACE, orphan_grace_ns ) ||
        ! this->ld_nanos( P_PEER_ORPHAN_DWELL, orphan_dwell_ns ) ||
        ! this->ld_bytes( P_PEER_ORPHAN_BACKOFF, orphan_backoff ) ||
+       ! this->ld_nanos( P_PEER_ADD_TIMEOUT, add_timeout_ns ) ||
+       ! this->ld_bytes( P_PEER_ADD_RETRIES, add_retries ) ||
+       ! this->ld_nanos( P_ADJACENCY_ANNOUNCE, announce_ns ) ||
        ! this->ld_bool( R_NO_MCAST, this->no_mcast ) )
     return false;
 
@@ -244,6 +250,8 @@ SessionMgr::load_parameters( void ) noexcept
   this->user_db.set_peer_hold_params( peer_hold_peers, peer_hold_churn );
   this->user_db.set_orphan_params( orphan_grace_ns, orphan_dwell_ns,
                                    orphan_backoff );
+  this->user_db.set_converge_params( add_timeout_ns, add_retries,
+                                     announce_ns );
 
   ConfigTree::ParametersList &plist = this->tree.parameters;
   ConfigTree::ParametersList &ulist = this->user.parameters;
@@ -328,6 +336,9 @@ SessionMgr::reload_parameters( void ) noexcept
   uint64_t tmp_orphan_grace_ns = this->user_db.peer_orphan_grace_ns,
            tmp_orphan_dwell_ns = this->user_db.peer_orphan_dwell_ns,
            tmp_orphan_backoff  = this->user_db.peer_orphan_backoff;
+  uint64_t tmp_add_timeout_ns  = this->user_db.peer_add_timeout_ns,
+           tmp_add_retries     = this->user_db.peer_add_retries,
+           tmp_announce_ns     = this->user_db.adj_announce_ns;
   uint32_t tmp_tcp_conn_timeout     = this->tcp_connect_timeout;
   bool     tmp_want_msg_loss        = this->want_msg_loss_errors,
            tmp_no_fakeip            = this->no_fakeip,
@@ -365,6 +376,9 @@ SessionMgr::reload_parameters( void ) noexcept
        ! this->ld_nanos( P_PEER_ORPHAN_GRACE, tmp_orphan_grace_ns ) ||
        ! this->ld_nanos( P_PEER_ORPHAN_DWELL, tmp_orphan_dwell_ns ) ||
        ! this->ld_bytes( P_PEER_ORPHAN_BACKOFF, tmp_orphan_backoff ) ||
+       ! this->ld_nanos( P_PEER_ADD_TIMEOUT, tmp_add_timeout_ns ) ||
+       ! this->ld_bytes( P_PEER_ADD_RETRIES, tmp_add_retries ) ||
+       ! this->ld_nanos( P_ADJACENCY_ANNOUNCE, tmp_announce_ns ) ||
        ! this->ld_bool( R_NO_MCAST, tmp_no_mcast ) )
     return false;
 
@@ -490,6 +504,17 @@ SessionMgr::reload_parameters( void ) noexcept
             (long unsigned) this->user_db.peer_orphan_grace_ns,
             (long unsigned) this->user_db.peer_orphan_dwell_ns,
             this->user_db.peer_orphan_backoff );
+  }
+  if ( tmp_add_timeout_ns != this->user_db.peer_add_timeout_ns ||
+       tmp_add_retries    != this->user_db.peer_add_retries ||
+       tmp_announce_ns    != this->user_db.adj_announce_ns ) {
+    this->user_db.set_converge_params( tmp_add_timeout_ns, tmp_add_retries,
+                                       tmp_announce_ns );
+    printf( "peer_add_timeout %lu ns, peer_add_retries %u, "
+            "adjacency_announce %lu ns\n",
+            (long unsigned) this->user_db.peer_add_timeout_ns,
+            this->user_db.peer_add_retries,
+            (long unsigned) this->user_db.adj_announce_ns );
   }
 
   return true;
@@ -774,6 +799,9 @@ SessionMgr::start( void ) noexcept
   printf( "%s: %" PRIu64 " secs\n", P_PEER_ORPHAN_GRACE, ns_to_sec( this->user_db.peer_orphan_grace_ns ) );
   printf( "%s: %" PRIu64 " secs\n", P_PEER_ORPHAN_DWELL, ns_to_sec( this->user_db.peer_orphan_dwell_ns ) );
   printf( "%s: %u\n", P_PEER_ORPHAN_BACKOFF, this->user_db.peer_orphan_backoff );
+  printf( "%s: %" PRIu64 " msecs\n", P_PEER_ADD_TIMEOUT, this->user_db.peer_add_timeout_ns / 1000000UL );
+  printf( "%s: %u\n", P_PEER_ADD_RETRIES, this->user_db.peer_add_retries );
+  printf( "%s: %" PRIu64 " secs\n", P_ADJACENCY_ANNOUNCE, ns_to_sec( this->user_db.adj_announce_ns ) );
   printf( "%s: %s\n", R_NO_MCAST, this->no_mcast ? "true" : "false" );
   printf( "%s: %s\n", R_NO_FAKEIP, this->no_fakeip ? "true" : "false" );
 

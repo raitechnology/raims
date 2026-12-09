@@ -65,6 +65,10 @@ UserDB::UserDB( EvPoll &p,  ConfigTree::User &u,  ConfigTree::Service &s,
   this->peer_orphan_grace_ns  = 0;
   this->peer_orphan_dwell_ns  = 0;
   this->peer_orphan_backoff   = 0;
+  this->peer_add_timeout_ns   = SEC_TO_NS / 4;
+  this->peer_add_retries      = 2;
+  this->adj_announce_ns       = 0;
+  this->next_announce_mono    = 0;
 }
 
 bool
@@ -592,6 +596,22 @@ UserDB::set_orphan_params( uint64_t grace_ns,  uint64_t dwell_ns,
 }
 
 void
+UserDB::set_converge_params( uint64_t add_timeout_ns,  uint64_t add_retries,
+                             uint64_t announce_ns ) noexcept
+{
+  if ( add_timeout_ns == 0 || add_timeout_ns > sec_to_ns( MAX_PEER_ADD_SECS ) )
+    add_timeout_ns = SEC_TO_NS / 4;
+  if ( add_retries > MAX_PEER_ADD_RETRIES )
+    add_retries = MAX_PEER_ADD_RETRIES;
+  if ( announce_ns > sec_to_ns( MAX_ANNOUNCE_SECS ) )
+    announce_ns = sec_to_ns( MAX_ANNOUNCE_SECS );
+  this->peer_add_timeout_ns = add_timeout_ns;
+  this->peer_add_retries    = (uint32_t) add_retries;
+  this->adj_announce_ns     = announce_ns;
+  this->next_announce_mono  = 0;
+}
+
+void
 UserDB::check_user_timeout( uint64_t current_mono_time,
                             uint64_t current_time ) noexcept
 {
@@ -730,6 +750,11 @@ UserDB::check_user_timeout( uint64_t current_mono_time,
       this->send_adjacency_change();
     if ( this->uid_auth_count > 0 )
       this->interval_ping( current_mono_time, current_time );
+    if ( this->adj_announce_ns != 0 &&
+         current_mono_time >= this->next_announce_mono ) {
+      this->announce_adjacency( current_mono_time );
+      this->next_announce_mono = current_mono_time + this->adj_announce_ns;
+    }
     if ( ! this->mesh_pending.is_empty() )
       this->process_mesh_pending( current_mono_time );
   }

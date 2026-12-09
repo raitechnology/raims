@@ -1447,6 +1447,24 @@ tcp_noencrypt: true</pre>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Times the dwell doubles for each earlier drop of the same peer for lack of a route</p></td>
 </tr>
 <tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">peer_add_timeout</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">250 msecs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Base wait between attempts to add a peer learned from an adjacency record; each later attempt waits longer by that much again</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">peer_add_retries</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">2</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Attempts after the first before the add is dropped</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">adjacency_announce</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0 secs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Announce this node&#8217;s link state on its links this often while converged (0 = with the heartbeats only)</p></td>
+</tr>
+<tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">idle_busy</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">8</p></td>
@@ -1512,6 +1530,23 @@ dwell doubles for each earlier time this node dropped the same peer for
 lack of a route, up to peer_orphan_backoff times.  While it waits this node
 keeps asking it for an adjacency sync.  With the defaults a peer is dropped
 at the first report.</p>
+</li>
+<li>
+<p>peer_add_timeout, peer_add_retries&#8201;&#8212;&#8201;A peer that appears in a neighbour&#8217;s
+adjacency records, or in a peer record, before it is known here is asked for
+through a route that leads to it.  The first request goes at once; each
+later one waits peer_add_timeout longer than the one before and after
+peer_add_retries further attempts the request is dropped until the peer is
+referenced again.  With the defaults that is three tries within 1.5 secs.
+An adjacency record whose peer is still unknown is asked about again after
+the whole budget, up to six times.</p>
+</li>
+<li>
+<p>adjacency_announce&#8201;&#8212;&#8201;Each link-state change of this node is sent at once;
+what it learned from others reaches its neighbours when a heartbeat shows
+one of them is behind.  With adjacency_announce set, a converged node also
+announces its link state on its links every adjacency_announce, so a change
+crosses each hop in that time instead of waiting for the heartbeat.</p>
 </li>
 <li>
 <p>timestamp&#8201;&#8212;&#8201;When set to GMT, the time stamps are not offset by the local

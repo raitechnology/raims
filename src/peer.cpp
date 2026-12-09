@@ -1441,8 +1441,7 @@ UserDB::process_unknown_adjacency( uint64_t current_mono_time ) noexcept
     next = p->next;
 
     if ( p->request_time_mono != 0 &&
-         p->request_time_mono +
-           UserPendingRoute::pending_timeout_total >= current_mono_time )
+         p->request_time_mono + this->peer_add_total_ns() >= current_mono_time )
       continue;
 
     if ( p->request_count > 5 || p->rec_count == 0 ) {
@@ -1514,7 +1513,8 @@ UserDB::start_pending_peer( const Nonce &b_nonce,  UserBridge &n,
     return true;
 
   UserPendingRoute *p = new ( ::malloc( sizeof( UserPendingRoute ) ) )
-                        UserPendingRoute( b_nonce, puid, user_sv, reason );
+                        UserPendingRoute( b_nonce, puid, user_sv, reason,
+                                          this->peer_add_timeout_ns );
   uint64_t current_mono_time = current_monotonic_time_ns();
   bool b = true;
   if ( delay ) {
@@ -1545,7 +1545,7 @@ UserDB::start_pending_adj( AdjPending &adj,  UserBridge &n ) noexcept
 
   p = new ( ::malloc( sizeof( UserPendingRoute ) ) )
     UserPendingRoute( adj.rec_list->nonce, puid, adj.rec_list->user,
-                      adj.reason );
+                      adj.reason, this->peer_add_timeout_ns );
   uint64_t current_mono_time = current_monotonic_time_ns();
   p->pending_add_mono  = current_mono_time;
   p->request_time_mono = current_mono_time +
@@ -1582,7 +1582,7 @@ UserDB::process_pending_peer( uint64_t current_mono_time ) noexcept
         remove_pending = true;
     }
     if ( ! remove_pending &&
-         p->request_count > UserPendingRoute::MAX_REQUESTS ) {
+         p->request_count > this->peer_add_retries ) {
       remove_pending = true;
       is_timeout = true;
     }

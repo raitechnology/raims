@@ -58,6 +58,9 @@ CONFIG_CONST( P_PEER_HOLD_PEERS      , "peer_hold_peers" )
 CONFIG_CONST( P_PEER_ORPHAN_GRACE   , "peer_orphan_grace" )
 CONFIG_CONST( P_PEER_ORPHAN_DWELL   , "peer_orphan_dwell" )
 CONFIG_CONST( P_PEER_ORPHAN_BACKOFF , "peer_orphan_backoff" )
+CONFIG_CONST( P_PEER_ADD_TIMEOUT     , "peer_add_timeout" )
+CONFIG_CONST( P_PEER_ADD_RETRIES     , "peer_add_retries" )
+CONFIG_CONST( P_ADJACENCY_ANNOUNCE   , "adjacency_announce" )
 
 /* T_: transport / networks */
 CONFIG_CONST( T_ANY          , "any" )

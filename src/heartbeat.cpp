@@ -792,6 +792,23 @@ UserDB::mcast_sync( TransportRoute &rte ) noexcept
   rte.sub_route.forward_except( pub, this->router_set );
 }
 
+void
+UserDB::announce_adjacency( uint64_t current_mono_time ) noexcept
+{
+  /* adjacency_announce: the same quiet time the heartbeat path keeps before it
+   * announces, without waiting for the next heartbeat from a peer that is ahead */
+  uint64_t t1 = this->converge_mono + sec_to_ns( 3 ),
+           t2 = this->peer_dist.invalid_mono + sec_to_ns( 3 );
+  if ( t1 >= current_mono_time || t2 >= current_mono_time )
+    return;
+  size_t count = this->transport_tab.count;
+  for ( size_t i = 0; i < count; i++ ) {
+    TransportRoute * rte = this->transport_tab.ptr[ i ];
+    if ( rte != NULL )
+      this->mcast_sync( *rte );
+  }
+}
+
 bool
 UserDB::hb_adjacency_request( UserBridge &n,  const MsgHdrDecoder &dec,
                               AdjacencyRequest type,  uint32_t &cnt ) noexcept
