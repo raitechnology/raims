@@ -250,7 +250,7 @@ The "parameters:" structure is optional and not necessary to define them.
 | peer_orphan_backoff | count    | 0       | Times the dwell doubles for each earlier drop of the same peer for lack of a route
 | peer_add_timeout    | time     | 250 msecs | Base wait between attempts to add a peer learned from an adjacency record; each later attempt waits longer by that much again
 | peer_add_retries    | count    | 2       | Attempts after the first before the add is dropped
-| adjacency_announce  | time     | 0 secs  | Announce this node's link state on its links this often while converged (0 = with the heartbeats only)
+| adjacency_announce  | time     | 0 secs  | Announce this node's link state on its links when it changes, at most this often (0 = with the heartbeats only)
 | idle_busy           | count    | 8       | Busy wait loop count
 | working_directory   | dirname  | none    | Switch to directory when in daemon mode
 |=============================================
@@ -310,9 +310,11 @@ The "parameters:" structure is optional and not necessary to define them.
 
 - adjacency_announce -- Each link-state change of this node is sent at once;
   what it learned from others reaches its neighbours when a heartbeat shows
-  one of them is behind.  With adjacency_announce set, a converged node also
-  announces its link state on its links every adjacency_announce, so a change
-  crosses each hop in that time instead of waiting for the heartbeat.
+  one of them is behind.  With adjacency_announce set, a node also announces
+  its numbers on its links when they changed since its last announce, and it
+  keeps doing so while it is still waiting for a peer or for adjacency, at
+  most once per adjacency_announce.  A neighbour that is ahead answers, one
+  that is behind asks for a sync.  A settled node sends nothing.
 
 - timestamp -- When set to GMT, the time stamps are not offset by the local
   timezone.

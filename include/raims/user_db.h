@@ -646,8 +646,12 @@ struct UserDB {
                         peer_orphan_dwell_ns;  /* time with no route before a peer is dropped */
   uint32_t              peer_orphan_backoff;   /* doublings of the dwell per earlier drop */
   uint64_t              peer_add_timeout_ns,  /* base wait between attempts to add a peer */
-                        adj_announce_ns,     /* announce adjacency this often, 0 = with heartbeats */
-                        next_announce_mono;  /* when the next announce is due */
+                        adj_announce_ns,     /* minimum spacing of link state announces, 0 = off */
+                        next_announce_mono,  /* when the next announce may go out */
+                        announced_link_state, /* the numbers sent in the last announce */
+                        announced_sub_seqno,
+                        announced_link_sum,
+                        announced_sub_sum;
   uint32_t              peer_add_retries;    /* attempts after the first before an add is dropped */
   uint64_t              send_peer_seqno, /* a unique seqno for peer multicast */
                         link_state_seqno,/* seqno of adjacency updates */
@@ -888,7 +892,17 @@ struct UserDB {
     uint64_t r = this->peer_add_retries;
     return this->peer_add_timeout_ns * r * ( r + 1 ) / 2;
   }
-  void announce_adjacency( uint64_t current_mono_time ) noexcept;
+  /* adjacency_announce: due when the numbers changed since the last announce,
+   * or while this node is still waiting for a peer or for adjacency */
+  bool announce_is_due( void ) const noexcept {
+    if ( this->pending_queue.num_elems != 0 || ! this->adjacency_unknown.is_empty() )
+      return true;
+    return this->link_state_seqno     != this->announced_link_state ||
+           this->sub_db.sub_seqno     != this->announced_sub_seqno ||
+           this->link_state_sum       != this->announced_link_sum ||
+           this->sub_db.sub_seqno_sum != this->announced_sub_sum;
+  }
+  void announce_adjacency( void ) noexcept;
   /* peers are not dropped while the topology is still changing: the window is
    * a quarter of the heartbeat timeout, scaled by the number of peers */
   uint64_t churn_hold_mono( void ) const noexcept {

@@ -69,6 +69,10 @@ UserDB::UserDB( EvPoll &p,  ConfigTree::User &u,  ConfigTree::Service &s,
   this->peer_add_retries      = 2;
   this->adj_announce_ns       = 0;
   this->next_announce_mono    = 0;
+  this->announced_link_state   = 0;
+  this->announced_sub_seqno    = 0;
+  this->announced_link_sum     = 0;
+  this->announced_sub_sum      = 0;
 }
 
 bool
@@ -609,6 +613,7 @@ UserDB::set_converge_params( uint64_t add_timeout_ns,  uint64_t add_retries,
   this->peer_add_retries    = (uint32_t) add_retries;
   this->adj_announce_ns     = announce_ns;
   this->next_announce_mono  = 0;
+  this->announced_link_state = ~(uint64_t) 0; /* one announce after the setting changes */
 }
 
 void
@@ -751,8 +756,9 @@ UserDB::check_user_timeout( uint64_t current_mono_time,
     if ( this->uid_auth_count > 0 )
       this->interval_ping( current_mono_time, current_time );
     if ( this->adj_announce_ns != 0 &&
-         current_mono_time >= this->next_announce_mono ) {
-      this->announce_adjacency( current_mono_time );
+         current_mono_time >= this->next_announce_mono &&
+         this->announce_is_due() ) {
+      this->announce_adjacency();
       this->next_announce_mono = current_mono_time + this->adj_announce_ns;
     }
     if ( ! this->mesh_pending.is_empty() )
