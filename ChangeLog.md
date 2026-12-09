@@ -212,3 +212,98 @@ real relay did not arrive in time in the lab.
 - Mixed fleets, two nodes of one version among 17 of the other, converge in
   both directions and log only `version diff`. A node still on the old code
   gets stuck the same way: the fix protects only the node that runs it.
+
+---
+
+## 2026-12-09 — empty key: a peer was authenticated before its session key arrived
+
+Fixes a node that logs `verify failed` for one peer on every message from it,
+drops the peer with `remove auth ping` and re-adds it in a loop, and hands the
+same unusable peer on to its neighbours. Seen on 1.59.0-117 in a 128-node test
+ring on loopback: 38 nodes unable to verify one peer for the rest of the run.
+
+Touches `raims` only: `UserDB::decode_peer_msg()`, `make_peer_session()` and
+`recv_peer_add()` in `src/peer.cpp`, the reanimation in the adjacency-result
+path in `src/link_state.cpp`, and `UserBridge::has_peer_key()` in
+`include/raims/user_db.h`.
+
+Commits: `raims` `build_118` (1.60.0-118).
+
+### Background
+
+A node signs every message with a session key it makes at startup. Each peer
+verifies with the copy it holds in `peer_key`. The key reaches a peer in two
+ways: from the hello exchange with a direct neighbour, or inside a peer record
+sent by any authenticated neighbour (`make_peer_sync_msg()` encrypts it for
+the receiver, `decode_peer_msg()` decrypts it).
+
+A node can hold a bridge for a peer before it has that peer's record, with
+`peer_key` of all zeros. `remove_authenticated()` runs for such a bridge too
+when a neighbour relays a drop notice for the peer, and it turns any bridge
+into a zombie.
+
+### Sequence of events
+
+Node `n9` and peer `n51` in a 128-node ring, each node linked to its four
+nearest. Times are seconds after the node started.
+
+1. **45.77** Messages from `n51` reach `n9`. The bridge (uid 48) is not
+   authenticated and has no key, so they fail verification and are ignored.
+   Nothing is wrong at this point.
+2. **51.73** A neighbour drops `n51` and relays the drop: `recv Z_DEL(148) for
+   n51 from n8`, `remove auth ping`. The bridge becomes a zombie, still
+   without a key.
+3. **60.93** A peer-add from `n8` brings the record for `n51`. In
+   `decode_peer_msg()` the record's key is compared with the stored key, and
+   against an empty key that comparison fails, so the decode returns false.
+   `make_peer_session()` ignored that result and returned the bridge
+   unchanged, and `recv_peer_add()` took the zombie branch:
+   `add authentication from peer_add via n8 ... state reanimated`, with the
+   key still empty.
+4. **86.77** onward, every message from `n51` fails: `verify failed _Z.ADJ`,
+   then `_M.sync`. The node drops the peer by ping at 92.26 and re-adds it at
+   99.05 from a peer-add, drops it at 101.12 and re-adds it at 103.04 from an
+   adjacency result: the second path did the same thing without any key.
+5. The records `n9` now sends for `n51` carry the empty key. `n11` takes the
+   peer from `n9` as new at 60.93 and cannot verify it from 86.77 on, then
+   `n13`, `n15` and so on: 38 nodes in all. `n10`, which took the same peer
+   from the same `n8` record as a new peer, is unaffected.
+
+---
+
+### The fix
+
+`UserBridge::has_peer_key()` says whether the bridge ever received a key.
+
+- `decode_peer_msg()` applies the mismatch check only to a bridge that has a
+  key. A bridge that never received one takes the key from the record.
+- `make_peer_session()` returns NULL when nothing was decoded and the bridge
+  is not authenticated, instead of handing it back as if it had been keyed.
+- `recv_peer_add()` reanimates a zombie, or adds from a record, only when the
+  bridge has a key; otherwise it asks a neighbour for the record again. The
+  reanimation in `recv_adjacency_result()` requires a key too.
+
+A peer that already holds a key is handled as before: a record with a
+different key is still refused.
+
+---
+
+### Testing
+
+The same ring with a build that prints the key it holds for a peer at every
+failed verification, the peer and link_state debug logs on, and
+`peer_orphan_grace` at 45 secs.
+
+- Without the fix, in two of the first eight runs, 38 nodes (690 failures)
+  and 5 nodes (125) held an empty key for one peer while it was
+  authenticated. In the next 48 runs there was none.
+- With the fix, none in 56 runs, 40 of them side by side with 40 without.
+  The fault is too rare for that to measure a difference; the fix rests on
+  the captured sequence above.
+- Unchanged with the fix: on a 32-node graph a killed peer is dropped in
+  1.0 s and a silent one in 21.2 s; cold starts of 128 and 256 compact nodes
+  settle in 6 s and 19 s with no peer dropped.
+- Not fixed: a long chain still ends some starts with nodes missing peers
+  (23 of 40 runs with the fix, 20 of 40 without), and a ring of two-link
+  nodes still storms.
+

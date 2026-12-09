@@ -21,6 +21,8 @@ static const uint32_t PING_DEFAULT_FAIL_COUNT = 3, /* misses before a ping timeo
                       PING_DEFAULT_BACKOFF    = 3, /* timeout doublings on consecutive misses */
                       MAX_PING_COUNT          = 64,
                       MAX_PING_BACKOFF        = 16; /* timeout doublings allowed */
+static const uint32_t MAX_ORPHAN_BACKOFF       = 12; /* dwell doublings allowed */
+static const uint64_t MAX_ORPHAN_SECS          = 3600; /* cap for grace and dwell */
 static const uint32_t HB_DEFAULT_INTERVAL = 10, /* seconds */
                       DEFAULT_RELIABILITY = 15; /* seconds */
 /* random ms mod for pending peer add request (65ms) */
@@ -323,7 +325,8 @@ struct UserBridge : public UserStateTest<UserBridge> {
                      challenge_mono_time, /* time challenge sent */
                      remove_auth_time,
                      remove_auth_mono,
-                     orphaned_mono_time;
+                     orphaned_mono_time,
+                     orphan_since_mono;  /* when the peer last lost its route */
   kv::UIntHashTab  * inbound_svc_loss,    /* service msg loss map */
                    * inbound_svc_restart; /* service msg restart map */
   InboxSendSeqno     inbox;               /* track inbox sent/recv */
@@ -357,6 +360,7 @@ struct UserBridge : public UserStateTest<UserBridge> {
     ::memset( &this->user_route , 0,
               (char *) (void *) &this->inbox -
               (char *) (void *) &this->user_route );
+    this->orphan_since_mono = 0;
     this->hb_interval = HB_DEFAULT_INTERVAL;
     this->reply_prefix = kv::MAX_RTE;
   }
@@ -394,6 +398,12 @@ struct UserBridge : public UserStateTest<UserBridge> {
   }
   uint64_t uptime( void ) const {
     return kv::current_monotonic_time_ns() - this->start_mono_time;
+  }
+  /* whether this peer's session key was ever received */
+  bool has_peer_key( void ) const noexcept {
+    HashDigest no_key;
+    no_key.zero();
+    return this->peer_key != no_key;
   }
   /* when to timeout peer for lack of heartbeats */
   uint64_t hb_timeout( void ) const {
@@ -629,6 +639,9 @@ struct UserDB {
   uint64_t              ping_timeout_ns;  /* ping timeout before backoff */
   uint32_t              peer_hold_peers;  /* scale the churn hold by peers / this, 0 = fixed */
   bool                  peer_hold_churn;  /* hold peer drops while the topology is changing */
+  uint64_t              peer_orphan_grace_ns,  /* min age before a peer with no route is dropped */
+                        peer_orphan_dwell_ns;  /* time with no route before a peer is dropped */
+  uint32_t              peer_orphan_backoff;   /* doublings of the dwell per earlier drop */
   uint64_t              send_peer_seqno, /* a unique seqno for peer multicast */
                         link_state_seqno,/* seqno of adjacency updates */
                         link_state_sum,  /* sum of all link state seqno */
@@ -859,6 +872,8 @@ struct UserDB {
                         uint64_t drop_count,  uint64_t backoff,
                         bool scan_on_timeout,  bool defer_syncing ) noexcept;
   void set_peer_hold_params( uint64_t hold_peers,  bool hold_churn ) noexcept;
+  void set_orphan_params( uint64_t grace_ns,  uint64_t dwell_ns,
+                          uint64_t backoff ) noexcept;
   /* peers are not dropped while the topology is still changing: the window is
    * a quarter of the heartbeat timeout, scaled by the number of peers */
   uint64_t churn_hold_mono( void ) const noexcept {
@@ -961,7 +976,9 @@ struct UserDB {
   void remove_inbox_route( UserBridge &n ) noexcept;
   void add_authenticated( UserBridge &n,  const MsgHdrDecoder &dec,
                           AuthStage stage,  UserBridge *src ) noexcept;
-  void remove_authenticated( UserBridge &n,  AuthStage bye ) noexcept;
+  /* no_route: the drop is for lack of a route, so it advances the backoff */
+  void remove_authenticated( UserBridge &n,  AuthStage bye,
+                             bool no_route = false ) noexcept;
 
   /* link_state.cpp */
   void save_unauthorized_adjacency( MsgFramePublish &fpub ) noexcept;

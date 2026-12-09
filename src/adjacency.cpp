@@ -251,7 +251,9 @@ AdjDistance::find_inconsistent2( UserBridge *&from,
     this->found_inconsistency = false;
     this->push_inc_list( 0 );
   }
+  bool walked = false;
   while ( this->miss_tos == 0 && this->inc_hd != this->inc_tl ) {
+    walked = true;
     uint32_t source_uid = this->inc_list[ --this->inc_tl ];
     uint32_t count      = this->adjacency_count( source_uid );
     for ( uint32_t tport_id = 0; tport_id < count; tport_id++ ) {
@@ -269,6 +271,16 @@ AdjDistance::find_inconsistent2( UserBridge *&from,
           m.uid2 = target_uid;
         }
       }
+    }
+  }
+  if ( walked && this->miss_tos == 0 ) {
+    /* the walk is complete: every uid it reached has a route from this node,
+     * so the next orphan verdict on it starts a new spell (peer_orphan_dwell) */
+    for ( bool b = this->inc_visit.first( uid, this->max_uid ); b;
+          b = this->inc_visit.next( uid, this->max_uid ) ) {
+      UserBridge * n = this->user_db.bridge_tab.ptr[ uid ];
+      if ( n != NULL )
+        n->orphan_since_mono = 0;
     }
   }
   if ( this->miss_tos > 0 ) { /* missing links */

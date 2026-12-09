@@ -55,6 +55,9 @@ CONFIG_CONST( P_PING_SCAN_ON_TIMEOUT  , "ping_scan_on_timeout" )
 CONFIG_CONST( P_PING_DEFER_SYNCING    , "ping_defer_while_syncing" )
 CONFIG_CONST( P_PEER_HOLD_CHURN      , "peer_hold_churn" )
 CONFIG_CONST( P_PEER_HOLD_PEERS      , "peer_hold_peers" )
+CONFIG_CONST( P_PEER_ORPHAN_GRACE   , "peer_orphan_grace" )
+CONFIG_CONST( P_PEER_ORPHAN_DWELL   , "peer_orphan_dwell" )
+CONFIG_CONST( P_PEER_ORPHAN_BACKOFF , "peer_orphan_backoff" )
 
 /* T_: transport / networks */
 CONFIG_CONST( T_ANY          , "any" )

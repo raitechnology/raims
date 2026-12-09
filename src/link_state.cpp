@@ -1364,6 +1364,8 @@ UserDB::recv_adjacency_result( const MsgFramePublish &pub,  UserBridge &n,
       sync = this->bridge_tab[ uid ];
       if ( sync == NULL || sync->last_auth_type == BYE_BYE )
         return true;
+      if ( ! sync->has_peer_key() ) /* never keyed: an adjacency result cannot key it */
+        return true;
       this->add_user_route( *sync, pub.rte, pub.src_route, dec, n.user_route );
       this->add_authenticated( *sync, dec, AUTH_FROM_ADJ_RESULT, &n );
       if ( ! sync->is_set( AUTHENTICATED_STATE ) )

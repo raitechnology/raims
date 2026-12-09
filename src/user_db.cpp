@@ -60,8 +60,11 @@ UserDB::UserDB( EvPoll &p,  ConfigTree::User &u,  ConfigTree::Service &s,
   this->ping_backoff          = PING_DEFAULT_BACKOFF;
   this->ping_scan_on_timeout  = true;
   this->ping_defer_syncing    = false;
-  this->peer_hold_peers        = 0;
-  this->peer_hold_churn        = false;
+  this->peer_hold_peers       = 0;
+  this->peer_hold_churn       = false;
+  this->peer_orphan_grace_ns  = 0;
+  this->peer_orphan_dwell_ns  = 0;
+  this->peer_orphan_backoff   = 0;
 }
 
 bool
@@ -574,6 +577,21 @@ UserDB::set_peer_hold_params( uint64_t hold_peers,  bool hold_churn ) noexcept
 }
 
 void
+UserDB::set_orphan_params( uint64_t grace_ns,  uint64_t dwell_ns,
+                           uint64_t backoff ) noexcept
+{
+  if ( grace_ns > sec_to_ns( MAX_ORPHAN_SECS ) )
+    grace_ns = sec_to_ns( MAX_ORPHAN_SECS );
+  if ( dwell_ns > sec_to_ns( MAX_ORPHAN_SECS ) )
+    dwell_ns = sec_to_ns( MAX_ORPHAN_SECS );
+  if ( backoff > MAX_ORPHAN_BACKOFF )
+    backoff = MAX_ORPHAN_BACKOFF;
+  this->peer_orphan_grace_ns = grace_ns;
+  this->peer_orphan_dwell_ns = dwell_ns;
+  this->peer_orphan_backoff  = (uint32_t) backoff;
+}
+
+void
 UserDB::check_user_timeout( uint64_t current_mono_time,
                             uint64_t current_time ) noexcept
 {
@@ -866,23 +884,40 @@ UserDB::find_inconsistent( uint64_t current_mono_time,
     }
   }
   if ( state == AdjDistance::UID_ORPHANED ) {
-    uint64_t ns, ns1, ns2, ns3, hb_timeout_ns;
+    uint64_t ns, ns1, ns2, ns3, ns4, hb_timeout_ns;
     hb_timeout_ns = sec_to_ns( n->hb_interval * 2 ) + SEC_TO_NS;
+    if ( this->peer_orphan_grace_ns > hb_timeout_ns )
+      hb_timeout_ns = this->peer_orphan_grace_ns; /* peer_orphan_grace */
     ns  = n->start_mono_time + hb_timeout_ns; /* if hb and still orphaned */
     ns1 = n->orphaned_mono_time + n->orphaned_count * SEC_TO_NS;
     ns2 = this->start_mono_time + hb_timeout_ns;
     ns3 = ( this->peer_hold_churn ? this->churn_hold_mono()
                                   : this->last_add_mono + hb_timeout_ns / 4 );
+    /* peer_orphan_dwell: how long the peer has had no route, doubled for each
+     * time it was dropped as unreachable before, up to peer_orphan_backoff */
+    ns4 = 0;
+    if ( this->peer_orphan_dwell_ns != 0 ) {
+      uint64_t shift = this->peer_orphan_backoff;
+      if ( n->orphan_since_mono == 0 )
+        n->orphan_since_mono = current_mono_time;
+      if ( shift > n->orphaned_count )
+        shift = n->orphaned_count;
+      ns4 = n->orphan_since_mono + ( this->peer_orphan_dwell_ns << shift );
+    }
 
     if ( this->adjacency_unknown.is_empty() &&
          ns  < current_mono_time &&
          ns1 < current_mono_time &&
          ns2 < current_mono_time &&
-         ns3 < current_mono_time ) {
+         ns3 < current_mono_time &&
+         ns4 < current_mono_time ) {
       d_usr( "find_inconsistent orphaned %s(%u)\n",
                n->peer.user.val, n->uid );
+      /* the label keeps its meaning for the removal that follows (a ping
+       * drop keeps the peer's adjacency records); no_route makes every drop
+       * for lack of a route advance the per-peer backoff */
       this->remove_authenticated( *n,
-        n->ping_fail_count ? BYE_PING : BYE_ORPHANED );
+        n->ping_fail_count ? BYE_PING : BYE_ORPHANED, true );
     }
     else { /* n != NULL && m == NULL */
       if ( ! n->throttle_adjacency( 0, current_mono_time ) )
@@ -1763,6 +1798,7 @@ UserDB::add_authenticated( UserBridge &n,
 
   this->last_auth_mono = cur_mono;
   this->last_add_mono  = cur_mono;
+  n.orphan_since_mono   = 0;
   if ( n.is_set( ZOMBIE_STATE ) ) {
     if ( n.last_auth_type == BYE_BYE ) {
       n.printf( "refusing to auth bye bye\n" );
@@ -1885,7 +1921,8 @@ UserDB::add_authenticated( UserBridge &n,
 }
 
 void
-UserDB::remove_authenticated( UserBridge &n,  AuthStage bye ) noexcept
+UserDB::remove_authenticated( UserBridge &n,  AuthStage bye,
+                                  bool no_route ) noexcept
 {
   uint64_t cur_mono = current_monotonic_time_ns();
   size_t   n_pos;
@@ -1893,8 +1930,10 @@ UserDB::remove_authenticated( UserBridge &n,  AuthStage bye ) noexcept
 
   this->last_auth_mono = cur_mono;
   this->last_rem_mono  = cur_mono;
-  n.orphaned_mono_time = ( bye == BYE_ORPHANED ? cur_mono : 0 );
-  n.orphaned_count     = ( bye == BYE_ORPHANED ? n.orphaned_count+1 : 0 );
+  bool no_route_drop   = ( no_route || bye == BYE_ORPHANED );
+  n.orphaned_mono_time = ( no_route_drop ? cur_mono : 0 );
+  n.orphaned_count     = ( no_route_drop ? n.orphaned_count+1 : 0 );
+  n.orphan_since_mono  = 0;
   n.last_auth_type     = bye;
   /*if ( debug_usr )*/
     n.printn( "remove auth %s %s\n", auth_stage_string( bye ),

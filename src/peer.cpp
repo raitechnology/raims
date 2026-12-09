@@ -261,7 +261,9 @@ UserDB::decode_peer_msg( UserBridge &from_n,  const MsgHdrDecoder &dec,
   ha1.decrypt_key_nonce( tmp_ha1, cnonce, sess_key );
   /*printf( "ha1 decrypt: " ); ha1.print(); printf( "\n" );*/
   if ( user_n != NULL && user_n->is_set( AUTHENTICATED_STATE | ZOMBIE_STATE ) ) {
-    if ( user_n->peer_key != ha1 ) {
+    /* a bridge that never received a key takes the one in the record: it can be a
+     * zombie only because a neighbour's drop notice reached it before it was keyed */
+    if ( user_n->has_peer_key() && user_n->peer_key != ha1 ) {
       fprintf( stderr, "peer_key doesn't match\n" );
       return false;
     }
@@ -291,8 +293,14 @@ UserDB::make_peer_session( const MsgFramePublish &pub,  UserBridge &from_n,
   UserBuf    user;
   uint64_t   start = 0;
   
-  if ( this->decode_peer_msg( from_n, dec, sync_bridge_id, peer_key, user_n,
-                              &user, start ) ) {
+  if ( ! this->decode_peer_msg( from_n, dec, sync_bridge_id, peer_key, user_n,
+                                &user, start ) ) {
+    /* nothing was decoded: a bridge that is not authenticated must not go back
+     * to the caller as if it had been keyed */
+    if ( user_n == NULL || ! user_n->is_set( AUTHENTICATED_STATE ) )
+      return NULL;
+  }
+  else {
     /* if peer not in db, add one */
     if ( user_n == NULL ) {
       PeerEntry * peer = this->find_peer( user.user, user.user_len,
@@ -546,7 +554,8 @@ UserDB::recv_peer_add( const MsgFramePublish &pub,  UserBridge &n,
                               stage, user_sv.id );
 
   if ( user_n == NULL || ! user_n->is_set( AUTHENTICATED_STATE ) ) {
-    if ( user_n != NULL && user_n->is_set( ZOMBIE_STATE ) ) {
+    if ( user_n != NULL && user_n->is_set( ZOMBIE_STATE ) &&
+         user_n->has_peer_key() ) { /* never keyed: wait for a record with a key */
       if ( debug_peer )
         n.printf( "%.*s reanimate zombie user %s from %s\n",
                   (int) pub.subject_len, pub.subject,
@@ -555,7 +564,8 @@ UserDB::recv_peer_add( const MsgFramePublish &pub,  UserBridge &n,
                             n.user_route_ptr( *this, pub.rte.tport_id, 14 ) );
       this->add_authenticated( *user_n, dec, stage, &n );
     }
-    else if ( user_n != NULL && dec.test( FID_SESS_KEY ) ) {
+    else if ( user_n != NULL && dec.test( FID_SESS_KEY ) &&
+              user_n->has_peer_key() ) {
       if ( debug_peer )
         n.printf( "%.*s add_auth user %s from %s\n", (int) pub.subject_len,
                   pub.subject, user_n==NULL ? "unknown" : user_n->peer.user.val,

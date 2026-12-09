@@ -1429,6 +1429,24 @@ tcp_noencrypt: true</pre>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Scale that hold by the number of peers divided by this (0 = fixed)</p></td>
 </tr>
 <tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">peer_orphan_grace</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0 secs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Minimum age of a peer, and of this node, before a peer with no route is dropped (0 = two heartbeat intervals plus one second)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">peer_orphan_dwell</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0 secs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Time a peer must have had no route before it is dropped</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">peer_orphan_backoff</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Times the dwell doubles for each earlier drop of the same peer for lack of a route</p></td>
+</tr>
+<tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">idle_busy</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">8</p></td>
@@ -1483,6 +1501,17 @@ quarter of the heartbeat timeout has passed since the last peer was added.
 With peer_hold_churn the window also restarts on every convergence, and
 while it is running ping misses are not counted and no peer is dropped.
 peer_hold_peers scales the window by the number of peers.</p>
+</li>
+<li>
+<p>peer_orphan_grace, peer_orphan_dwell, peer_orphan_backoff&#8201;&#8212;&#8201;A peer that
+this node cannot reach in its own view of the adjacency graph is orphaned.
+It is dropped once it and this node are at least peer_orphan_grace old (by
+default two heartbeat intervals plus one second), no peer was added for a
+quarter of that time, and it has had no route for peer_orphan_dwell.  The
+dwell doubles for each earlier time this node dropped the same peer for
+lack of a route, up to peer_orphan_backoff times.  While it waits this node
+keeps asking it for an adjacency sync.  With the defaults a peer is dropped
+at the first report.</p>
 </li>
 <li>
 <p>timestamp&#8201;&#8212;&#8201;When set to GMT, the time stamps are not offset by the local
@@ -7896,7 +7925,7 @@ messages to connected peers and flush the data in the write queues.</p>
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-12-04 22:50:13 -0800
+Last updated 2026-12-08 03:19:17 -0800
 </div>
 </div>
 </body>

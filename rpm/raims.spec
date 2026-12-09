@@ -32,7 +32,6 @@ Requires:       liblzf
 Requires:       c-ares
 Requires:       openssl
 Requires:       h3lib
-Requires:       hdrhist
 Requires:       libdecnumber
 Requires:       linecook
 Requires:       natsmd

@@ -245,6 +245,9 @@ The "parameters:" structure is optional and not necessary to define them.
 | ping_defer_while_syncing | boolean | false | Ping misses are not counted while adjacency records are unresolved
 | peer_hold_churn     | boolean  | false   | While the topology is still changing (adds or convergence) ping misses do not count and peers are not dropped for missed pings or heartbeats
 | peer_hold_peers     | count    | 0       | Scale that hold by the number of peers divided by this (0 = fixed)
+| peer_orphan_grace   | time     | 0 secs  | Minimum age of a peer, and of this node, before a peer with no route is dropped (0 = two heartbeat intervals plus one second)
+| peer_orphan_dwell   | time     | 0 secs  | Time a peer must have had no route before it is dropped
+| peer_orphan_backoff | count    | 0       | Times the dwell doubles for each earlier drop of the same peer for lack of a route
 | idle_busy           | count    | 8       | Busy wait loop count
 | working_directory   | dirname  | none    | Switch to directory when in daemon mode
 |=============================================
@@ -282,6 +285,16 @@ The "parameters:" structure is optional and not necessary to define them.
   With peer_hold_churn the window also restarts on every convergence, and
   while it is running ping misses are not counted and no peer is dropped.
   peer_hold_peers scales the window by the number of peers.
+
+- peer_orphan_grace, peer_orphan_dwell, peer_orphan_backoff -- A peer that
+  this node cannot reach in its own view of the adjacency graph is orphaned.
+  It is dropped once it and this node are at least peer_orphan_grace old (by
+  default two heartbeat intervals plus one second), no peer was added for a
+  quarter of that time, and it has had no route for peer_orphan_dwell.  The
+  dwell doubles for each earlier time this node dropped the same peer for
+  lack of a route, up to peer_orphan_backoff times.  While it waits this node
+  keeps asking it for an adjacency sync.  With the defaults a peer is dropped
+  at the first report.
 
 - timestamp -- When set to GMT, the time stamps are not offset by the local
   timezone.
