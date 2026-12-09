@@ -758,7 +758,7 @@ UserDB::check_user_timeout( uint64_t current_mono_time,
     if ( this->adj_announce_ns != 0 &&
          current_mono_time >= this->next_announce_mono &&
          this->announce_is_due() ) {
-      this->announce_adjacency();
+      this->announce_adjacency( current_mono_time );
       this->next_announce_mono = current_mono_time + this->adj_announce_ns;
     }
     if ( ! this->mesh_pending.is_empty() )

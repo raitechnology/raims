@@ -902,7 +902,7 @@ struct UserDB {
            this->link_state_sum       != this->announced_link_sum ||
            this->sub_db.sub_seqno_sum != this->announced_sub_sum;
   }
-  void announce_adjacency( void ) noexcept;
+  void announce_adjacency( uint64_t current_mono_time ) noexcept;
   /* peers are not dropped while the topology is still changing: the window is
    * a quarter of the heartbeat timeout, scaled by the number of peers */
   uint64_t churn_hold_mono( void ) const noexcept {
