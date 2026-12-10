@@ -47,8 +47,9 @@ enum EventType {
   CONVERGE           = 33,
   INBOUND_MSG_LOSS   = 34,
   INBOUND_SEQNO_LOSS = 35,
-  BAD_EVENT          = 36,
-  MAX_EVENT          = 37
+  INVALIDATE_ADJ     = 36,
+  BAD_EVENT          = 37,
+  MAX_EVENT          = 38
 };
 
 static const uint32_t MASK_EVENT =   0x3f, /* 63 */
@@ -103,7 +104,8 @@ static const struct {
   EVSZ( "converge" ),          /* 33 */
   EVSZ( "inbound_msg_loss" ),  /* 34 */
   EVSZ( "inbound_seqno_loss" ),/* 35 */
-  EVSZ( "bad_event" )          /* 36 */
+  EVSZ( "invalidate_adj" ),    /* 36 */
+  EVSZ( "bad_event" )          /* 37 */
 };
 #if __cplusplus >= 201103L
 static_assert( MAX_EVENT == ( sizeof( event_strings ) / sizeof( event_strings[ 0 ] ) ), "max_events" );
@@ -205,6 +207,8 @@ struct EventRec {
       switch ( this->event_type() ) {
         case SEND_SYNC_REQUEST:
           return peer_sync_reason_string( (PeerSyncReason) this->reason );
+        case INVALIDATE_ADJ:
+          return invalidate_reason_string( (InvalidReason) this->reason );
         default: break;
       }
     }
@@ -477,6 +481,11 @@ struct EventRecord {
   }
   void inbound_seqno_loss( uint32_t uid,  uint32_t tid ) {
     this->inbound_loss( INBOUND_SEQNO_LOSS, uid, tid, 1 );
+  }
+  void invalidate_adj( uint32_t inv,  uint32_t uid ) {
+    EventRec &ev = this->uid_event( uid, INVALIDATE_ADJ | HAS_REASON );
+    ev.stamp  = *this->cur_time;
+    ev.reason = inv;
   }
 };
 

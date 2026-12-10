@@ -505,7 +505,8 @@ UserDB::on_heartbeat( const MsgFramePublish &pub,  UserBridge &n,
     if ( path_limit > 0 && path_limit != this->peer_dist.path_limit &&
          n.start_time < this->start_time ) {
       this->peer_dist.path_limit = path_limit;
-      this->peer_dist.invalidate( PATH_LIMIT_INV, n.uid );
+      if ( this->peer_dist.invalidate( PATH_LIMIT_INV, n.uid ) )
+        this->events.invalidate_adj( PATH_LIMIT_INV, n.uid );
     }
   }
   if ( dec.test_2( FID_LINK_STATE, FID_SUB_SEQNO ) ) {
@@ -796,11 +797,22 @@ void
 UserDB::announce_adjacency( uint64_t current_mono_time ) noexcept
 {
   /* adjacency_announce: the same quiet time the heartbeat path keeps before it
-   * announces, without waiting for the next heartbeat from a peer that is ahead */
+   * announces, without waiting for the next heartbeat from a peer that is
+   * ahead */
   uint64_t t1 = this->converge_mono + sec_to_ns( 3 ),
            t2 = this->peer_dist.invalid_mono + sec_to_ns( 3 );
   if ( t1 >= current_mono_time || t2 >= current_mono_time )
     return;
+  this->announced_link_state = this->link_state_seqno;
+  this->announced_sub_seqno  = this->sub_db.sub_seqno;
+  this->announced_link_sum   = this->link_state_sum;
+  this->announced_sub_sum    = this->sub_db.sub_seqno_sum;
+  if ( debug_hb )
+    printf( "announce adj link %lu sub %lu link_sum %lu sub_sum %lu\n",
+            this->link_state_seqno,
+            this->sub_db.sub_seqno,
+            this->link_state_sum,
+            this->sub_db.sub_seqno_sum );
   size_t count = this->transport_tab.count;
   for ( size_t i = 0; i < count; i++ ) {
     TransportRoute * rte = this->transport_tab.ptr[ i ];

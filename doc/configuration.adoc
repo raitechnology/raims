@@ -243,6 +243,7 @@ The "parameters:" structure is optional and not necessary to define them.
 | ping_backoff        | count    | 3       | Times the ping timeout doubles on consecutive misses
 | ping_scan_on_timeout| boolean  | true    | A ping timeout forces the full adjacency inconsistency scan
 | ping_defer_while_syncing | boolean | false | Ping misses are not counted while adjacency records are unresolved
+| hop_sync            | boolean  | true    | Link state a node is missing is requested from its direct peers, hop by hop
 | peer_hold_churn     | boolean  | false   | While the topology is still changing (adds or convergence) ping misses do not count and peers are not dropped for missed pings or heartbeats
 | peer_hold_peers     | count    | 0       | Scale that hold by the number of peers divided by this (0 = fixed)
 | peer_orphan_grace   | time     | 0 secs  | Minimum age of a peer, and of this node, before a peer with no route is dropped (0 = two heartbeat intervals plus one second)
@@ -250,7 +251,7 @@ The "parameters:" structure is optional and not necessary to define them.
 | peer_orphan_backoff | count    | 0       | Times the dwell doubles for each earlier drop of the same peer for lack of a route
 | peer_add_timeout    | time     | 250 msecs | Base wait between attempts to add a peer learned from an adjacency record; each later attempt waits longer by that much again
 | peer_add_retries    | count    | 2       | Attempts after the first before the add is dropped
-| adjacency_announce  | time     | 0 secs  | Announce this node's link state on its links when it changes, at most this often (0 = with the heartbeats only)
+| adjacency_announce  | time     | 1 sec   | Announce this node's link state on its links when it changes, at most this often (0 = with the heartbeats only)
 | idle_busy           | count    | 8       | Busy wait loop count
 | working_directory   | dirname  | none    | Switch to directory when in daemon mode
 |=============================================
@@ -274,6 +275,14 @@ The "parameters:" structure is optional and not necessary to define them.
   received.
 
 - ping_timeout, ping_fail_count, ping_drop_count, ping_backoff,
+  hop_sync -- A node learns of a far peer second hand and can miss the first
+  link state changes of that peer.  With hop_sync the missing state is
+  requested from the direct peer the change arrived through, which answers
+  with every peer it is ahead on and offers the peers the asker does not
+  have.  A node that learns this way prompts its other direct peers to ask.
+  When false, the request goes only to the peer the state belongs to, which
+  may not be reachable until that state is known.
+
   ping_scan_on_timeout, ping_defer_while_syncing -- A ping with a timeout is
   sent to a peer when an adjacency request to it times out.  The ping is
   re-armed after ping_timeout, doubled for each consecutive miss up to

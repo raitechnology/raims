@@ -307,3 +307,122 @@ failed verification, the peer and link_state debug logs on, and
   (23 of 40 runs with the fix, 20 of 40 without), and a ring of two-link
   nodes still storms.
 
+## 2026-12-10 — hop_sync: missing link state is asked of direct peers, not of the far peer
+
+Fixes a network that never converges after all nodes start at once when it is
+long and thin: a ring or a line of two-link nodes, or a ring of four-link
+nodes. Nodes drop live peers with `remove auth ping` and `remove auth
+orphaned`, add them back and drop them again for as long as the network runs.
+Seen on 1.61.0-119 on loopback: a 96-node ring ended a 100 s run with 68 nodes
+holding every peer and 1,927 removals, a 128-node line with 5 nodes and 2,026
+removals, a 256-node ring with none and 4,836.
+
+Adds one parameter, `hop_sync` (boolean, default true).
+
+Touches `raims` only: `recv_adjacency_change()`, `send_adjacency_request()`,
+`recv_adjacency_request()` and `recv_adjacency_result()` in
+`src/link_state.cpp`, with the new `hop_is_direct()`, `hop_sync_mark()`,
+`hop_sync_mark_neighbours()` and `hop_sync_push()` there; the idle loop and
+the parameter in `src/session.cpp`; `include/raims/user_db.h`,
+`include/raims/config_const.h` and `doc/configuration.adoc`.
+
+Commits: `raims` `build_119` (1.61.0-119).
+
+### Background
+
+Every node numbers the changes to its own links. A peer applies a change only
+when its number is the one after the number it holds for that node
+(`recv_adjacency_change()`). When there is a gap it logs `missing link
+state` and asks for the whole link state with an adjacency request.
+
+That request was addressed to the node the links belong to. A node learns of
+a far peer second hand, from the sync result of a neighbour, and that record
+carries who the peer is but not its links. The request then has to cross the
+network to the far peer and the answer has to come back, over routes that
+are computed from the very links being asked for. The request is repeated
+with a growing delay.
+
+A peer with no links in the map has no route. It is taken for an orphan and
+dropped, added again from a neighbour, and dropped again.
+
+### Sequence of events
+
+Node `n2` and peer `n10` in a 128-node ring, each node linked to its two
+neighbours, traced with peer drops held off so the link map could be
+followed. Times are seconds after the start.
+
+1. **0.24** The first link of `n10` comes up. A millisecond later `n2`
+   learns that `n10` exists, from the sync result of `n3`, with link state 0.
+   `n3` had it from `n4`, also with 0.
+2. **0.28** `n10` is at link state 2.
+3. **0.36** Changes 3 and 4 of `n10` reach `n2`: `missing link state 0 + 1
+   != 3`. `n2` asks `n10` for its link state. It has no route to `n10`.
+   `n3` logs the same gap.
+4. **8.5**, **13.7**, **25.3** `n2` asks `n10` again. Nothing comes back.
+5. **38.9** A request is answered, with the links of `n10` and of 12 other
+   peers `n2` was behind on.
+
+At 5.5 s `n2` held 108 of the 128 links. The rest arrived at 14, 19, 39,
+74, 79 and 82 s. The same links were missing on `n0`, the other node checked.
+
+A second gap showed once the first was closed. In 2 of 9 runs a node never
+authenticated the peer two hops away: the first sync result of its neighbour
+was built 10 ms after that neighbour authenticated the peer and did not
+carry it, and an adjacency request lists only the peers the asker already
+holds, so nothing offered it later.
+
+---
+
+### The fix
+
+With `hop_sync` a node asks its direct peers. The request is the existing
+adjacency request with the peer list (`PEERDB_SYNC_REQ`), which carries the
+link state number the asker holds for every peer. The answering side is
+unchanged: it sends the links of every peer it is ahead on. There is no new
+message and no new field.
+
+A direct peer is asked:
+
+- when a change cannot be applied: the peer the change arrived through;
+- when a request goes out to a peer that is not direct: every direct peer,
+  as well as that request;
+- when a request shows that the asker is ahead on some peer: the asker;
+- when a result brought new link state: the other direct peers. One that is
+  behind sees the higher numbers and asks back, so the state moves on one hop.
+
+For such a request from a direct peer the answer also offers the peers the
+asker did not list, as sync replies (`make_peer_sync_msg()`), which carry
+the identity and key of a peer.
+
+`hop_sync_push()` runs from the idle loop: one outstanding request to each
+direct peer, 10 msecs apart, no backoff.
+
+With `hop_sync: false` the request goes only to the peer the links belong
+to, as before.
+
+---
+
+### Testing
+
+All nodes started at once on loopback, 100 s, one or two runs a network.
+`testing/run_tests.sh` has the ring and the line as `ring_cold_start` and
+`line_cold_start`.
+
+- With the fix every node holds every peer and no peer is removed. The last
+  convergence event is at 9 and 10 s on a 96-node ring, 8 and 9 s on a
+  128-node ring, 11 s on a 256-node ring, 11 s on a 128-node line, 11 s on
+  256 compact nodes and 2 s on a 128-node ring with four hubs.
+- With `hop_sync: false` on the 96-node ring: 68 of 96 nodes hold every
+  peer, 1,927 removals, never quiet.
+- A network that converged before does so sooner: 256 compact nodes in 11 s
+  against 21 s.
+- A killed peer is dropped in 1.0 s on a 32-node graph and at once on a
+  96-node ring. A silent one is dropped in 12.2 to 21.8 s on the graph and
+  21.5 s on the ring, where three far nodes also dropped a live neighbour of
+  the silent node and added it back.
+- Cost, counted on a test build that logs each request: 80 to 116 requests
+  a node on a 96-node ring. On a 128-node ring all of them fell in the first
+  20 s.
+- Not tested: a network of nodes with and without the fix, and more than 256
+  nodes.
+

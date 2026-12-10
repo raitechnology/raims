@@ -62,17 +62,18 @@ UserDB::UserDB( EvPoll &p,  ConfigTree::User &u,  ConfigTree::Service &s,
   this->ping_defer_syncing    = false;
   this->peer_hold_peers       = 0;
   this->peer_hold_churn       = false;
+  this->hop_sync              = true;
   this->peer_orphan_grace_ns  = 0;
   this->peer_orphan_dwell_ns  = 0;
   this->peer_orphan_backoff   = 0;
   this->peer_add_timeout_ns   = SEC_TO_NS / 4;
   this->peer_add_retries      = 2;
-  this->adj_announce_ns       = 0;
+  this->adj_announce_ns       = SEC_TO_NS;
   this->next_announce_mono    = 0;
-  this->announced_link_state   = 0;
-  this->announced_sub_seqno    = 0;
-  this->announced_link_sum     = 0;
-  this->announced_sub_sum      = 0;
+  this->announced_link_state  = 0;
+  this->announced_sub_seqno   = 0;
+  this->announced_link_sum    = 0;
+  this->announced_sub_sum     = 0;
 }
 
 bool
@@ -810,24 +811,35 @@ UserDB::converge_network( uint64_t current_mono_time,  uint64_t current_time,
       this->route_check_mono = this->converge_mono;
       this->bloom_check_mono = this->converge_mono + SEC_TO_NS;
       this->find_adjacent_routes();
-      this->check_blooms();
+      this->check_blooms( 0, NULL );
     }
     else if ( this->bloom_check_mono > this->converge_mono &&
               current_mono_time > this->bloom_check_mono ) {
-      bool ok = this->check_blooms();
-      if ( ! ok ) {
-        fprintf( stderr, "bloom check failed 2\n" );
+      CheckState chk[ 4 ];
+      uint32_t cnt = this->check_blooms( 4, chk );
+      if ( cnt > 0 ) {
+        for ( uint32_t i = 0; i < cnt; i++ ) {
+          UserBridge * p =  this->bridge_tab.ptr[ chk[ 0 ].uid ];
+          if ( p != NULL )
+            p->printf( "peer check state%s%s%s%s\n",
+                   ( chk[ 0 ].state & CHK_NO_PATH ) ? " no path" : "",
+                   ( chk[ 0 ].state & CHK_INVALID ) ? " invalid path" : "",
+                   ( chk[ 0 ].state & CHK_NULL_BLOOM ) ? " null bloom" : "",
+                   ( chk[ 0 ].state & CHK_FD_NOT_SET ) ? " fd not set" : "" );
+        }
         this->bloom_fail_cnt++;
         this->find_adjacent_routes();
       }
       else {
         if ( this->bloom_fail_cnt != 0 ) {
-          printf( "bloom check ok\n" );
+          uint64_t t = current_mono_time - this->converge_mono;
+          printf( "peer check ok (%u checks, %.3f secs since converge)\n",
+                  this->bloom_fail_cnt, (double) t / SEC_TO_NS );
           this->bloom_fail_cnt = 0;
         }
       }
       uint64_t delta = ( this->bloom_check_mono - this->converge_mono );
-      if ( ok && delta / SEC_TO_NS > 20 ) /* stop after ok for 20 secs */
+      if ( cnt == 0 && delta / SEC_TO_NS > 20 ) /* stop after ok for 20 secs */
         this->bloom_check_mono = 0;
       else
         this->bloom_check_mono += delta; /* pow2 backoff */
@@ -936,7 +948,11 @@ UserDB::find_inconsistent( uint64_t current_mono_time,
       ns4 = n->orphan_since_mono + ( this->peer_orphan_dwell_ns << shift );
     }
 
-    if ( this->adjacency_unknown.is_empty() &&
+    /* a peer no completed walk has reached yet is not known dead: the link map
+     * grows a hop at a time and on a long network it reaches far peers long
+     * after their records do */
+    if ( n->is_set( WAS_REACHABLE_STATE ) &&
+         this->adjacency_unknown.is_empty() &&
          ns  < current_mono_time &&
          ns1 < current_mono_time &&
          ns2 < current_mono_time &&
@@ -1352,8 +1368,9 @@ UserDB::find_adjacent_routes( void ) noexcept
         }
         UserRoute *u_peer = m->user_route_ptr( *this, path.tport, 7 );
         if ( ! u_peer->is_valid() ) {
-          n.printf( "no peer route yet, using old primary tport %u\n",
-                     n.primary_route );
+          if ( debug_usr )
+            n.printf( "no peer route yet, using old primary tport %u\n",
+                       n.primary_route );
           continue;
         }
         u_ptr->mcast = u_peer->mcast;
@@ -1456,11 +1473,10 @@ UserDB::find_adjacent_routes( void ) noexcept
   }
 }
 
-bool
-UserDB::check_blooms( void ) noexcept
+uint32_t
+UserDB::check_blooms( uint32_t max_check_size,  CheckState *check ) noexcept
 {
-  bool failed = false;
-
+  uint32_t chk = 0;
   uint32_t path_cnt = this->peer_dist.get_path_count();
   for ( uint32_t path_select = 0; path_select < path_cnt; path_select++ ) {
     ForwardCache & forward = this->forward_path[ path_select ];
@@ -1496,7 +1512,19 @@ UserDB::check_blooms( void ) noexcept
       if ( debug_usr )
         n.printf("check_rt no_path=%x invalid=%x null_bloom=%x fd_not_set=%x\n",
                  no_path, invalid, null_bloom, fd_not_set );
-      failed = true;
+      if ( chk < max_check_size ) {
+        check[ chk ].uid   = uid;
+        check[ chk ].state = 0;
+        if ( no_path )
+          check[ chk ].state |= CHK_NO_PATH;
+        if ( invalid )
+          check[ chk ].state |= CHK_INVALID;
+        if ( null_bloom )
+          check[ chk ].state |= CHK_NULL_BLOOM;
+        if ( fd_not_set)
+          check[ chk ].state |= CHK_FD_NOT_SET;
+      }
+      chk++;
     }
 
     uint32_t count = (uint32_t) this->transport_tab.count;
@@ -1504,14 +1532,14 @@ UserDB::check_blooms( void ) noexcept
       TransportRoute & rte = *this->transport_tab.ptr[ tport_id ];
       BloomRoute *rt = rte.router_rt;
       if ( ! n.bloom.has_route( rt ) ) {
-        n.printe( "fix bloom link for %s\n", rte.name );
+        n.printf( "fix bloom link for %s\n", rte.name );
         rt->add_bloom_ref( &n.bloom );
         if ( rte.is_set( TPORT_IS_IPC ) )
           rte.sub_route.do_notify_bloom_ref( n.bloom );
       }
     }
   }
-  return ! failed;
+  return chk;
 }
 
 void
@@ -1763,7 +1791,8 @@ UserDB::new_uid( void ) noexcept
 {
   uint32_t uid = this->next_uid++; /* make sure hash( id ) is unique */
   this->bridge_tab.make( this->next_uid, true );
-  this->peer_dist.invalidate( ADD_USER_INV, uid );
+  if ( this->peer_dist.invalidate( ADD_USER_INV, uid ) )
+    this->events.invalidate_adj( ADD_USER_INV, uid );
   return uid;
 }
 
@@ -2150,7 +2179,8 @@ UserDB::add_bloom_routes( UserBridge &n,  TransportRoute &rte ) noexcept
 void
 UserDB::add_transport( TransportRoute &rte ) noexcept
 {
-  this->peer_dist.invalidate( ADD_TRANSPORT_INV, 0 );
+  if ( this->peer_dist.invalidate( ADD_TRANSPORT_INV, 0 ) )
+    this->events.invalidate_adj( ADD_TRANSPORT_INV, 0 );
 
   for ( uint32_t uid = 1; uid < this->next_uid; uid++ ) {
     if ( this->bridge_tab.ptr[ uid ] == NULL )
@@ -2170,6 +2200,10 @@ UserDB::add_inbox_route( UserBridge &n,  UserRoute *primary ) noexcept
   UserRoute * inbox = n.primary( *this );
   uint32_t    count = (uint32_t) this->transport_tab.count;
 
+  /* a route that was popped (its fd closed) keeps its old fd numbers: it
+   * must not get an inbox route, look for another one instead */
+  if ( primary != NULL && ! primary->is_valid() )
+    primary = NULL;
   if ( primary == NULL ) {
     uint32_t primary_route = n.primary_route;
     for ( uint32_t tport_id = 0; tport_id < count; tport_id++ ) {
@@ -2186,7 +2220,7 @@ UserDB::add_inbox_route( UserBridge &n,  UserRoute *primary ) noexcept
   }
   if ( inbox->is_set( INBOX_ROUTE_STATE ) ) {
     /* reassign primary, deref inbox */
-    if ( primary != inbox ||
+    if ( primary != inbox || n.bloom_rt[ 0 ] == NULL ||
          n.bloom_rt[ 0 ]->r != (uint32_t) primary->mcast.fd ) {
       if ( debug_usr || debug_ibx )
         n.printf( "del inbox route %.*s -> %u (%s)\n",
@@ -2194,16 +2228,20 @@ UserDB::add_inbox_route( UserBridge &n,  UserRoute *primary ) noexcept
       /*if ( this->ipc_transport != NULL &&
            n.bloom.has_link( this->ipc_transport->fd ) )
         this->ipc_transport->sub_route.do_notify_bloom_deref( n.bloom );*/
-      n.bloom_rt[ 0 ]->del_bloom_ref( &n.bloom );
-      n.bloom_rt[ 0 ]->remove_if_empty();
-      n.bloom_rt[ 0 ] = NULL;
-      inbox->rte.sub_route.del_pattern_route_str( ibx.buf, (uint16_t) ibx.len(),
+      if ( n.bloom_rt[ 0 ] != NULL ) {
+        n.bloom_rt[ 0 ]->del_bloom_ref( &n.bloom );
+        n.bloom_rt[ 0 ]->remove_if_empty();
+        n.bloom_rt[ 0 ] = NULL;
+      }
+      inbox->rte.sub_route.del_pattern_route_str( ibx.buf,
+                                                  (uint16_t) ibx.len(),
                                                   inbox->inbox.fd );
       inbox->clear( INBOX_ROUTE_STATE );
     }
   }
   if ( primary == NULL ) {
-    n.printf( "add inbox no valid routes yet\n" );
+    if ( debug_usr || debug_ibx )
+      n.printf( "add inbox no valid routes yet\n" );
     return;
   }
   /* reset hb timeout */
@@ -2217,7 +2255,8 @@ UserDB::add_inbox_route( UserBridge &n,  UserRoute *primary ) noexcept
     }
   }
   /* add bloom for sending messages to peer */
-  if ( ! primary->test_set( INBOX_ROUTE_STATE ) ) {
+  if ( primary->inbox.fd != UserRoute::NO_RTE &&
+       ! primary->test_set( INBOX_ROUTE_STATE ) ) {
     if ( debug_usr || debug_ibx )
       n.printf( "add inbox_route %.*s -> %u (%s) (bcast %u) (%s)\n",
               (int) ibx.len(), ibx.buf, primary->inbox.fd,
@@ -2234,7 +2273,8 @@ UserDB::add_inbox_route( UserBridge &n,  UserRoute *primary ) noexcept
                                                primary->mcast.fd, &n.bloom, 0 );
     /*this->check_bloom_route2();*/
     primary->rte.sub_route.do_notify_bloom_ref( n.bloom );
-    primary->rte.sub_route.add_pattern_route_str( ibx.buf, (uint16_t) ibx.len(),
+    primary->rte.sub_route.add_pattern_route_str( ibx.buf,
+                                                  (uint16_t) ibx.len(),
                                                   primary->inbox.fd );
   }
   /* already routing */

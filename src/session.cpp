@@ -177,7 +177,8 @@ SessionMgr::load_parameters( void ) noexcept
            ping_drop_count    = this->user_db.ping_drop_count,
            ping_backoff       = this->user_db.ping_backoff;
   bool     ping_scan          = this->user_db.ping_scan_on_timeout,
-           ping_defer         = this->user_db.ping_defer_syncing;
+           ping_defer         = this->user_db.ping_defer_syncing,
+           hop_sync           = this->user_db.hop_sync;
   uint64_t peer_hold_peers    = this->user_db.peer_hold_peers;
   bool     peer_hold_churn    = this->user_db.peer_hold_churn;
   uint64_t orphan_grace_ns   = this->user_db.peer_orphan_grace_ns,
@@ -221,6 +222,7 @@ SessionMgr::load_parameters( void ) noexcept
        ! this->ld_bytes( P_PING_BACKOFF, ping_backoff ) ||
        ! this->ld_bool( P_PING_SCAN_ON_TIMEOUT, ping_scan ) ||
        ! this->ld_bool( P_PING_DEFER_SYNCING, ping_defer ) ||
+       ! this->ld_bool( P_HOP_SYNC, hop_sync ) ||
        ! this->ld_bytes( P_PEER_HOLD_PEERS, peer_hold_peers ) ||
        ! this->ld_bool( P_PEER_HOLD_CHURN, peer_hold_churn ) ||
        ! this->ld_nanos( P_PEER_ORPHAN_GRACE, orphan_grace_ns ) ||
@@ -247,6 +249,7 @@ SessionMgr::load_parameters( void ) noexcept
   this->user_db.set_ping_params( ping_timeout_ns, ping_fail_count,
                                  ping_drop_count, ping_backoff,
                                  ping_scan, ping_defer );
+  this->user_db.hop_sync = hop_sync;
   this->user_db.set_peer_hold_params( peer_hold_peers, peer_hold_churn );
   this->user_db.set_orphan_params( orphan_grace_ns, orphan_dwell_ns,
                                    orphan_backoff );
@@ -330,7 +333,8 @@ SessionMgr::reload_parameters( void ) noexcept
            tmp_ping_drop_count = this->user_db.ping_drop_count,
            tmp_ping_backoff    = this->user_db.ping_backoff;
   bool     tmp_ping_scan       = this->user_db.ping_scan_on_timeout,
-           tmp_ping_defer      = this->user_db.ping_defer_syncing;
+           tmp_ping_defer      = this->user_db.ping_defer_syncing,
+           tmp_hop_sync        = this->user_db.hop_sync;
   uint64_t tmp_peer_hold_peers = this->user_db.peer_hold_peers;
   bool     tmp_peer_hold_churn = this->user_db.peer_hold_churn;
   uint64_t tmp_orphan_grace_ns = this->user_db.peer_orphan_grace_ns,
@@ -371,6 +375,7 @@ SessionMgr::reload_parameters( void ) noexcept
        ! this->ld_bytes( P_PING_BACKOFF, tmp_ping_backoff ) ||
        ! this->ld_bool( P_PING_SCAN_ON_TIMEOUT, tmp_ping_scan ) ||
        ! this->ld_bool( P_PING_DEFER_SYNCING, tmp_ping_defer ) ||
+       ! this->ld_bool( P_HOP_SYNC, tmp_hop_sync ) ||
        ! this->ld_bytes( P_PEER_HOLD_PEERS, tmp_peer_hold_peers ) ||
        ! this->ld_bool( P_PEER_HOLD_CHURN, tmp_peer_hold_churn ) ||
        ! this->ld_nanos( P_PEER_ORPHAN_GRACE, tmp_orphan_grace_ns ) ||
@@ -445,7 +450,8 @@ SessionMgr::reload_parameters( void ) noexcept
     if ( tmp_limit > 0 ) {
       this->user_db.peer_dist.path_limit = (uint32_t) tmp_limit;
       printf( "path_limit %u\n", (uint32_t) tmp_limit );
-      this->user_db.peer_dist.invalidate( PATH_LIMIT_INV, 0 );
+      if ( this->user_db.peer_dist.invalidate( PATH_LIMIT_INV, 0 ) )
+        this->user_db.events.invalidate_adj( PATH_LIMIT_INV, 0 );
     }
   }
   if ( tmp_tcp_conn_timeout     != (uint32_t) this->tcp_connect_timeout ) {
@@ -486,6 +492,10 @@ SessionMgr::reload_parameters( void ) noexcept
             this->user_db.ping_backoff,
             this->user_db.ping_scan_on_timeout ? "true" : "false",
             this->user_db.ping_defer_syncing ? "true" : "false" );
+  }
+  if ( tmp_hop_sync != this->user_db.hop_sync ) {
+    this->user_db.hop_sync = tmp_hop_sync;
+    printf( "hop_sync %s\n", tmp_hop_sync ? "true" : "false" );
   }
   if ( tmp_peer_hold_peers != this->user_db.peer_hold_peers ||
        tmp_peer_hold_churn != this->user_db.peer_hold_churn ) {
@@ -794,6 +804,7 @@ SessionMgr::start( void ) noexcept
   printf( "%s: %u\n", P_PING_BACKOFF, this->user_db.ping_backoff );
   printf( "%s: %s\n", P_PING_SCAN_ON_TIMEOUT, this->user_db.ping_scan_on_timeout ? "true" : "false" );
   printf( "%s: %s\n", P_PING_DEFER_SYNCING, this->user_db.ping_defer_syncing ? "true" : "false" );
+  printf( "%s: %s\n", P_HOP_SYNC, this->user_db.hop_sync ? "true" : "false" );
   printf( "%s: %s\n", P_PEER_HOLD_CHURN, this->user_db.peer_hold_churn ? "true" : "false" );
   printf( "%s: %u\n", P_PEER_HOLD_PEERS, this->user_db.peer_hold_peers );
   printf( "%s: %" PRIu64 " secs\n", P_PEER_ORPHAN_GRACE, ns_to_sec( this->user_db.peer_orphan_grace_ns ) );
@@ -2602,6 +2613,10 @@ SessionMgr::loop( uint32_t &idle ) noexcept
           timeout = 0;
         }
       }
+    }
+    if ( this->user_db.hop_sync && this->user_db.hop_sync_push() ) {
+      if ( timeout > 10 )
+        timeout = 10; /* a direct peer was busy, or 10 msecs have not passed */
     }
     this->poll.wait( timeout );
   }

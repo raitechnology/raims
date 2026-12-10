@@ -270,8 +270,11 @@ UserDB::add_unknown_adjacency( UserBridge *n,  Nonce *b_nonce ) noexcept
   }
   if ( this->adjacency_unknown.is_empty() )
     d_lnk( "no more unknown adj\n" );
-  if ( changed )
-    this->peer_dist.invalidate( ADJACENCY_CHANGE_INV, n != NULL ? n->uid : 0 );
+  if ( changed ) {
+    uint32_t uid = n != NULL ? n->uid : 0;
+    if ( this->peer_dist.invalidate( ADJACENCY_CHANGE_INV, uid ) )
+      this->events.invalidate_adj( ADJACENCY_CHANGE_INV, uid );
+  }
 }
 
 void
@@ -454,7 +457,8 @@ UserDB::push_connected_user_route( UserBridge &n,  UserRoute &u_rte ) noexcept
   if ( ! rte.uid_connected.test_set( n.uid ) ) {
     if ( debug_lnk )
       rte.printf( "invalidate: add uid %u\n", n.uid );
-    this->peer_dist.invalidate( PUSH_ROUTE_INV, n.uid );
+    if ( this->peer_dist.invalidate( PUSH_ROUTE_INV, n.uid ) )
+      this->events.invalidate_adj( PUSH_ROUTE_INV, n.uid );
     this->adjacency_change.append( n.uid, rte.tport_id,
                                    this->link_state_seqno + 1, true );
   }
@@ -543,7 +547,8 @@ UserDB::pop_user_route( UserBridge &n,  UserRoute &u_rte ) noexcept
           rte.uid_connected.rem_uid = 0;
           rte.uid_connected.rem_tport_id = 0;
         }
-        this->peer_dist.invalidate( POP_ROUTE_INV, n.uid );
+        if ( this->peer_dist.invalidate( POP_ROUTE_INV, n.uid ) )
+          this->events.invalidate_adj( POP_ROUTE_INV, n.uid );
         this->adjacency_change.append( n.uid, rte.tport_id,
                                        this->link_state_seqno + 1, false );
       }
@@ -773,6 +778,14 @@ UserDB::recv_adjacency_change( const MsgFramePublish &pub,  UserBridge &n,
         if ( debug_lnk )
           n.printf( "missing link state %" PRIu64 " + 1 != %" PRIu64 "\n",
                     n.link_state_seqno, link_state );
+        if ( this->hop_sync ) { /* ask the direct peer it came through */
+          uint32_t nb_uid;
+          for ( bool ok = pub.rte.uid_connected.first( nb_uid ); ok;
+                ok = pub.rte.uid_connected.next( nb_uid ) ) {
+            if ( nb_uid != 0 && nb_uid != n.uid )
+              this->hop_pending.add( nb_uid );
+          }
+        }
         b = this->send_adjacency_request( n, ADJ_CHG_SYNC_REQ );
       }
       adj_change = NEED_ADJ_SYNC;
@@ -802,7 +815,8 @@ UserDB::recv_adjacency_change( const MsgFramePublish &pub,  UserBridge &n,
         n.printf( "recv adj change: unknown_adj_refs %u to %" PRIu64 "\n",
                   n.unknown_adj_refs, link_state );
     }
-    this->peer_dist.invalidate( ADJACENCY_CHANGE_INV, n.uid );
+    if ( this->peer_dist.invalidate( ADJACENCY_CHANGE_INV, n.uid ) )
+      this->events.invalidate_adj( ADJACENCY_CHANGE_INV, n.uid );
   }
   this->events.recv_adjacency_change( n.uid, pub.rte.tport_id, adj_change );
   b &= this->bcast_pub( pub, n, dec );
@@ -950,10 +964,78 @@ UserBridge::throttle_request( uint32_t inc,  ThrottleState &throttle,
 }
 
 bool
+UserDB::hop_is_direct( UserBridge &n ) noexcept
+{
+  return n.user_route != NULL &&
+         n.user_route->rte.uid_connected.is_member( n.uid );
+}
+
+void
+UserDB::hop_sync_mark( UserBridge &n ) noexcept
+{
+  if ( n.uid != 0 && this->hop_is_direct( n ) )
+    this->hop_pending.add( n.uid );
+}
+
+void
+UserDB::hop_sync_mark_neighbours( uint32_t except_uid ) noexcept
+{
+  size_t count = this->transport_tab.count;
+  for ( size_t i = 0; i < count; i++ ) {
+    TransportRoute * rte = this->transport_tab.ptr[ i ];
+    if ( rte == NULL )
+      continue;
+    uint32_t uid;
+    for ( bool ok = rte->uid_connected.first( uid ); ok;
+          ok = rte->uid_connected.next( uid ) ) {
+      if ( uid != 0 && uid != except_uid )
+        this->hop_pending.add( uid );
+    }
+  }
+}
+/* A node learns of a far peer second hand, without its link state, and may
+ * miss that peer's first changes.  Asking the far peer for them needs a route
+ * that depends on those same links.  Instead ask the direct peers:  the
+ * request carries the link state number held here for every peer and the
+ * direct peer answers with each one it is ahead on (recv_adjacency_request).
+ * One request at a time to each direct peer, 10 msecs apart. */
+bool
+UserDB::hop_sync_push( void ) noexcept
+{
+  bool     left = false;
+  uint32_t uid;
+  for ( bool ok = this->hop_pending.first( uid ); ok;
+        ok = this->hop_pending.next( uid ) ) {
+    UserBridge * nb = ( uid < this->next_uid ? this->bridge_tab.ptr[ uid ] : NULL );
+    if ( nb == NULL || ! nb->is_set( AUTHENTICATED_STATE ) ||
+         ! this->hop_is_direct( *nb ) ) {
+      this->hop_pending.remove( uid );
+      continue;
+    }
+    if ( nb->is_set( ADJACENCY_REQUEST_STATE ) ) { /* wait for its answer */
+      left = true;
+      continue;
+    }
+    nb->adj_req_throttle.req_count = 0; /* no backoff for a direct peer */
+    if ( nb->throttle_adjacency( 0 ) ) {
+      left = true;
+      continue;
+    }
+    this->hop_pending.remove( uid );
+    if ( debug_lnk )
+      nb->printf( "hop sync request\n" );
+    this->send_adjacency_request( *nb, PEERDB_SYNC_REQ );
+  }
+  return left;
+}
+
+bool
 UserDB::send_adjacency_request( UserBridge &n, AdjacencyRequest reas ) noexcept
 {
   if ( n.throttle_adjacency( 1 ) )
     return true;
+  if ( this->hop_sync && ! this->hop_is_direct( n ) )
+    this->hop_sync_mark_neighbours( 0 ); /* a far peer: its state may be next door */
   this->adj_queue.push( &n );
 
   bool use_primary   = ( reas == DIJKSTRA_SYNC_REQ || 
@@ -1191,12 +1273,18 @@ UserDB::recv_adjacency_request( const MsgFramePublish &,  UserBridge &n,
     sent_one = true;
   }
   if ( sync != NULL && ( which & RQ_SYNC_ANY ) != 0 ) {
+    if ( this->hop_sync ) /* the requester is ahead: ask it */
+      this->hop_sync_mark( n );
     b &= this->send_adjacency_request( *sync, REQUEST_SYNC_REQ );
   }
   if ( dec.test( FID_PEER_DB ) ) {
     PeerDBRec * rec_list = dec.decode_rec_list<PeerDBRec>( FID_PEER_DB );
     BitSpace pdb;
-    if ( reas == UID_CSUM_SYNC_REQ ){
+    /* a direct peer is also offered the peers it did not list, it may never
+     * have heard of them */
+    bool hop_offer = ( this->hop_sync && reas == PEERDB_SYNC_REQ &&
+                       this->hop_is_direct( n ) );
+    if ( reas == UID_CSUM_SYNC_REQ || hop_offer ) {
       for ( uid = 1; uid < this->next_uid; uid++ ) {
         UserBridge * x = this->bridge_tab.ptr[ uid ];
         if ( x == NULL || ! x->is_set( AUTHENTICATED_STATE ) )
@@ -1224,6 +1312,8 @@ UserDB::recv_adjacency_request( const MsgFramePublish &,  UserBridge &n,
             sent_one = true;
           }
           else if ( ( pdb_which & RQ_SYNC_ANY ) != 0 ) {
+            if ( this->hop_sync ) /* the requester is ahead: ask it */
+              this->hop_sync_mark( n );
             b &= this->send_adjacency_request( *sync, REQUEST_SYNC_REQ );
           }
           pdb.remove( uid );
@@ -1236,6 +1326,25 @@ UserDB::recv_adjacency_request( const MsgFramePublish &,  UserBridge &n,
         if ( sync != &n )
           b &= this->send_adjacency( n, sync, ibx, time_val, reas,
                                      SYNC_LINK | SYNC_SUB );
+      }
+    }
+    else if ( hop_offer ) {
+      /* the sync reply carries the identity and key of the peer, which an
+       * adjacency result cannot */
+      for ( bool ok = pdb.first( uid ); ok; ok = pdb.next( uid ) ) {
+        UserBridge * peer = this->bridge_tab.ptr[ uid ];
+        if ( peer == NULL || peer == &n ||
+             ! peer->is_set( AUTHENTICATED_STATE ) )
+          continue;
+        MsgCat   pm;
+        InboxBuf pibx( n.bridge_id, _SYNC_RPY );
+        uint32_t ph   = pibx.hash(),
+                 hops = ( this->hop_is_direct( *peer ) &&
+                          n.user_route->rte.uid_connected.is_member( uid ) ) ? 0 : 1;
+        this->make_peer_sync_msg( n, *peer, pibx.buf, pibx.len(), ph, pm, hops );
+        if ( debug_lnk )
+          n.printf( "hop sync offers %s\n", peer->peer.user.val );
+        b &= this->forward_to_inbox( n, pibx, ph, pm.msg, pm.len() );
       }
     }
   }
@@ -1443,8 +1552,11 @@ UserDB::recv_adjacency_result( const MsgFramePublish &pub,  UserBridge &n,
         sync->printf( "have unknown %u refs to %" PRIu64 "\n", sync->unknown_adj_refs,
                       link_state );
     }
-    this->peer_dist.invalidate( ADJACENCY_UPDATE_INV, sync->uid );
+    if ( this->peer_dist.invalidate( ADJACENCY_UPDATE_INV, sync->uid ) )
+      this->events.invalidate_adj( ADJACENCY_UPDATE_INV, sync->uid );
     sync->null_sync_res = 0;
+    if ( this->hop_sync ) /* learned by request: the other direct peers may lack it */
+      this->hop_sync_mark_neighbours( n.uid );
   }
   else if ( reas == DIJKSTRA_SYNC_REQ || reas == DIJKSTRA_NULL_REQ ) {
     if ( this->last_auth_mono + sec_to_ns( 5 ) < this->poll.mono_ns )

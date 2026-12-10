@@ -287,15 +287,18 @@ struct AdjDistance : public md::MDMsgMem {
   uint32_t hash_to_path( uint32_t h ) {
     return ( h & MAX_PATH_MASK ) % this->get_path_count();
   }
-  void invalidate( InvalidReason why,  uint32_t src_uid ) {
+  bool invalidate( InvalidReason why,  uint32_t src_uid ) {
+    bool b = false;
     if ( this->update_seqno++ == this->cache_seqno ) {
       if ( ! this->found_inconsistency ||
            this->invalid_reason == INVALID_NONE )
         this->invalid_reason = why;
       this->invalid_mono = kv::current_monotonic_time_ns();
       this->invalid_src_uid = src_uid;
+      b = true;
     }
     this->inc_run_count = 0;
+    return b;
   }
   bool is_valid( uint64_t seqno ) {
     this->clear_cache_if_dirty();

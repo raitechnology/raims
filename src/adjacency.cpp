@@ -112,6 +112,12 @@ AdjDistance::update_graph( bool all_paths ) noexcept
 
       uint32_t b;
       for ( bool ok = set->first( b ); ok; ok = set->next( b ) ) {
+        /* a ping or orphan drop keeps the records of the peer it drops, so a
+         * link may name a peer this node does not hold now: that uid has no
+         * entry in the graph and must not be followed */
+        if ( b >= this->max_uid || idx[ b ] >= g.user_tab.count ||
+             g.user_tab.ptr[ idx[ b ] ]->uid != b )
+          continue;
         AdjUser *u2 = g.user_tab.ptr[ idx[ b ] ];
         if ( debug_adj )
           printf( "add %s link %s.%u -> %s.%u tid=%u\n",
@@ -274,13 +280,16 @@ AdjDistance::find_inconsistent2( UserBridge *&from,
     }
   }
   if ( walked && this->miss_tos == 0 ) {
-    /* the walk is complete: every uid it reached has a route from this node,
-     * so the next orphan verdict on it starts a new spell (peer_orphan_dwell) */
+    /* the walk is complete: every uid it reached has a route from this node.
+     * It may be dropped as unreachable only after this has happened once, and
+     * the next orphan verdict on it starts a new spell (peer_orphan_dwell) */
     for ( bool b = this->inc_visit.first( uid, this->max_uid ); b;
           b = this->inc_visit.next( uid, this->max_uid ) ) {
       UserBridge * n = this->user_db.bridge_tab.ptr[ uid ];
-      if ( n != NULL )
+      if ( n != NULL ) {
         n->orphan_since_mono = 0;
+        n->set( WAS_REACHABLE_STATE );
+      }
     }
   }
   if ( this->miss_tos > 0 ) { /* missing links */

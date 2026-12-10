@@ -2342,8 +2342,8 @@ Console::on_input( ConsoleOutput *p,  const char *buf,
         this->outf( p, "recalculate peer dist" );
       }
       if ( check_blooms ) {
-        bool b = this->user_db.check_blooms();
-        this->outf( p, "check blooms = %s", b ? "ok" : "fail" );
+        uint32_t n = this->user_db.check_blooms( 0, NULL );
+        this->outf( p, "check blooms = %s", n==0 ? "ok" : "fail" );
       }
       if ( kv_pub_debug )
         this->outf( p, "kv pub debug on" );

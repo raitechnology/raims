@@ -78,7 +78,8 @@ enum UserNonceState {
   IS_INIT_STATE           =  0x8000, /* if initialized with reset() */
   IS_VALID_STATE          = 0x10000,
   DIRECT_LINK_STATE       = 0x20000,
-  MESH_REQUEST_STATE      = 0x40000
+  MESH_REQUEST_STATE      = 0x40000,
+  WAS_REACHABLE_STATE     = 0x80000, /* a completed adjacency walk reached this peer */
 };
 static const size_t MAX_NONCE_STATE_STRING = 16 * 16; /* 16 states * 16 chars*/
 char *user_state_string( uint32_t state,  char *buf ) noexcept;
@@ -642,6 +643,8 @@ struct UserDB {
   uint64_t              ping_timeout_ns;  /* ping timeout before backoff */
   uint32_t              peer_hold_peers;  /* scale the churn hold by peers / this, 0 = fixed */
   bool                  peer_hold_churn;  /* hold peer drops while the topology is changing */
+  bool                  hop_sync;         /* missing link state is asked of direct peers */
+  kv::BitSpace          hop_pending;      /* direct peers to ask for what they hold */
   uint64_t              peer_orphan_grace_ns,  /* min age before a peer with no route is dropped */
                         peer_orphan_dwell_ns;  /* time with no route before a peer is dropped */
   uint32_t              peer_orphan_backoff;   /* doublings of the dwell per earlier drop */
@@ -928,6 +931,11 @@ struct UserDB {
     return ival << shift;
   }
   void send_ping_request( UserBridge &n ) noexcept;
+  /* hop by hop link state: ask a direct peer, not the peer the state belongs to */
+  bool hop_is_direct( UserBridge &n ) noexcept;
+  void hop_sync_mark( UserBridge &n ) noexcept;
+  void hop_sync_mark_neighbours( uint32_t except_uid ) noexcept;
+  bool hop_sync_push( void ) noexcept;
   bool recv_ping_request( MsgFramePublish &pub,  UserBridge &n,
                           const MsgHdrDecoder &dec,
                           bool is_mcast_ping = false ) noexcept;
@@ -992,7 +1000,9 @@ struct UserDB {
   void set_mesh_url( UserRoute &u_rte, const MsgHdrDecoder &dec,
                      const char *src ) noexcept;
   void find_adjacent_routes( void ) noexcept;
-  bool check_blooms( void ) noexcept;
+  enum { CHK_NO_PATH=1, CHK_INVALID=2, CHK_NULL_BLOOM=4, CHK_FD_NOT_SET=8 };
+  struct CheckState { uint32_t uid, state; };
+  uint32_t check_blooms( uint32_t max_check_size,  CheckState *check ) noexcept;
   void process_mesh_pending( uint64_t curr_mono ) noexcept;
   UserBridge * closest_peer_route( TransportRoute &rte,  UserBridge &n,
                                    uint32_t &cost ) noexcept;

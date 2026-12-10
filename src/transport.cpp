@@ -311,7 +311,8 @@ invalid_cost:;
     this->uid_connected.cost.max_cost = COST_BAD;
   }
 #endif
-  this->user_db.peer_dist.invalidate( ADVERTISED_COST_INV, n.uid );
+  if ( this->user_db.peer_dist.invalidate( ADVERTISED_COST_INV, n.uid ) )
+    this->user_db.events.invalidate_adj( ADVERTISED_COST_INV, n.uid );
   this->user_db.adjacency_change.append( n.uid, this->tport_id,
                                   this->user_db.link_state_seqno + 1, true );
   /*p->rem_uid     = this->uid_connected.rem_uid;
