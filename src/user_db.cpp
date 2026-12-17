@@ -69,6 +69,8 @@ UserDB::UserDB( EvPoll &p,  ConfigTree::User &u,  ConfigTree::Service &s,
   this->peer_add_timeout_ns   = SEC_TO_NS / 4;
   this->peer_add_retries      = 2;
   this->adj_announce_ns       = SEC_TO_NS;
+  this->peer_dist.hold_ns     = SEC_TO_NS;      /* adjacency_hold */
+  this->peer_dist.hold_max_ns = 10 * SEC_TO_NS; /* adjacency_hold_max */
   this->next_announce_mono    = 0;
   this->announced_link_state  = 0;
   this->announced_sub_seqno   = 0;
@@ -784,6 +786,9 @@ UserDB::converge_network( uint64_t current_mono_time,  uint64_t current_time,
    *   - check that all routes are correct and paths are correct
    */
   this->peer_dist.clear_cache_if_dirty();
+  /* adjacency_hold keeps a dirty cache; the checks below wait for a new one */
+  if ( this->peer_dist.cache_seqno != this->peer_dist.update_seqno )
+    return false;
 
   bool run_find_inconsistent = false;
   if ( this->peer_dist.inc_run_count == 0 || req_timeout ||

@@ -2107,6 +2107,7 @@ Console::on_input( ConsoleOutput *p,  const char *buf,
       goto help;
 
     case CMD_SHOW_TIME:    this->show_time( p ); break;
+    case CMD_SHOW_CALC:    this->show_calc( p ); break;
     case CMD_SHOW_VERSION: this->show_version( p ); break;
 
     case CMD_DIE: {
@@ -7389,6 +7390,80 @@ Console::show_time( ConsoleOutput *p ) noexcept
 
   const char *hdr[ ncols ] =
    { "kind", "stamp" };
+  this->print_table( p, hdr, ncols );
+}
+
+static void
+calc_row( TabOut &out,  const char *kind,  bool has_count,  uint64_t count,
+          bool has_time,  uint64_t time_ns,  uint64_t part,
+          uint64_t whole ) noexcept
+{
+  TabPrint * tab = out.add_row_p();
+  tab[ 0 ].set( kind );
+  if ( has_count )
+    tab[ 1 ].set_long( count );
+  else
+    tab[ 1 ].set_null();
+  if ( has_time ) { /* seconds, as show time prints them */
+    char   * buf = (char *) out.tmp.make( 32 );
+    MDStamp  stamp;
+    stamp.stamp      = time_ns / 1000;
+    stamp.resolution = MD_RES_MICROSECS;
+    tab[ 2 ].set( buf, (uint32_t) stamp.get_string( buf, 32 ) );
+  }
+  else
+    tab[ 2 ].set_null();
+  if ( whole != 0 ) { /* hundredths of a percent */
+    static const uint64_t max_part = ~(uint64_t) 0 / 10000;
+    tab[ 3 ].set_long( part <= max_part ? part * 10000 / whole :
+                       part / ( whole / 10000 + 1 ), PRINT_PERCENT );
+  }
+  else
+    tab[ 3 ].set_null();
+}
+
+/* the counts and times of the adjacency calculation:  pct of the cpu row is
+ * the share of the process cpu, of the elapsed row the share of the uptime,
+ * of the invalidate rows the share of all invalidates */
+void
+Console::show_calc( ConsoleOutput *p ) noexcept
+{
+  static const size_t ncols = 4;
+  TabOut        out( this->table, this->tmp, ncols );
+  AdjDistance & peer_dist = this->user_db.peer_dist;
+  uint64_t      uptime    = current_monotonic_time_ns() -
+                            this->user_db.start_mono_time,
+                proc_cpu, total = 0;
+  timespec      ts;
+
+  clock_gettime( CLOCK_PROCESS_CPUTIME_ID, &ts );
+  proc_cpu = (uint64_t) ts.tv_sec * 1000000000 + (uint64_t) ts.tv_nsec;
+  for ( uint32_t i = 0; i < MAX_INVALIDATE; i++ )
+    total += peer_dist.invalidate_count[ i ];
+
+  calc_row( out, "graph", true, peer_dist.adjacency_run_count, false, 0,
+            0, 0 );
+  calc_row( out, "path", true, peer_dist.path_calc_count, false, 0, 0, 0 );
+  calc_row( out, "clear", true, peer_dist.clear_count, false, 0, 0, 0 );
+  calc_row( out, "held", true, peer_dist.hold_count, false, 0, 0, 0 );
+  calc_row( out, "cpu", false, 0, true, peer_dist.calc_cpu_ns,
+            peer_dist.calc_cpu_ns, proc_cpu );
+  calc_row( out, "elapsed", false, 0, true, peer_dist.adjacency_run_time,
+            peer_dist.adjacency_run_time, uptime );
+  calc_row( out, "process", false, 0, true, proc_cpu, 0, 0 );
+  calc_row( out, "uptime", false, 0, true, uptime, 0, 0 );
+  calc_row( out, "hold", false, 0, true, peer_dist.hold_last_ns, 0, 0 );
+  calc_row( out, "hold_floor", false, 0, true, peer_dist.hold_floor_ns, 0, 0 );
+  calc_row( out, "hold_min", false, 0, true, peer_dist.hold_ns, 0, 0 );
+  calc_row( out, "hold_max", false, 0, true, peer_dist.hold_max_ns, 0, 0 );
+  calc_row( out, "invalidate", true, total, false, 0, 0, 0 );
+  for ( uint32_t i = 1; i < MAX_INVALIDATE; i++ )
+    calc_row( out, invalidate_reason_string( (InvalidReason) i ), true,
+              peer_dist.invalidate_count[ i ], false, 0,
+              peer_dist.invalidate_count[ i ], total );
+
+  const char *hdr[ ncols ] =
+   { "kind", "count", "time", "pct" };
   this->print_table( p, hdr, ncols );
 }
 

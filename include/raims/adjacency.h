@@ -256,6 +256,20 @@ struct AdjDistance : public md::MDMsgMem {
                  adjacency_this_time;  /* current time used for this adj */
   uint32_t       adjacency_run_count,  /* count of calculations */
                  adjacency_this_count; /* count of calculations for this adj */
+  uint64_t       path_calc_count,      /* count of path calculations */
+                 clear_count,          /* count of cache clears */
+                 invalidate_count[ MAX_INVALIDATE ], /* by reason */
+                 stats_mono,           /* next time to print the counts */
+                 calc_cpu_ns,          /* thread cpu time used to calculate */
+                 hold_ns,              /* keep a dirty cache this long after a calc */
+                 hold_max_ns,          /* the hold grows with the calc time up to this */
+                 hold_last_ns,         /* the hold that was last applied */
+                 hold_floor_ns,        /* adjacency_hold after the backoff */
+                 graph_mono,           /* when path 0 of the graph was computed */
+                 hold_count;           /* count of clears that were put off */
+  uint32_t       alloc_uid;            /* the uid arrays have room for this many */
+  bool           no_hold,              /* a change that can not be put off */
+                 held;                 /* a dirty cache is in use */
 
   static void zero_mem( void *x,  void *y ) {
     ::memset( x, 0, (char *) y - (char *) x );
@@ -289,6 +303,12 @@ struct AdjDistance : public md::MDMsgMem {
   }
   bool invalidate( InvalidReason why,  uint32_t src_uid ) {
     bool b = false;
+    this->invalidate_count[ why ]++;
+    /* only link state news from other nodes and new peers can wait */
+    if ( why != ADJACENCY_CHANGE_INV && why != ADJACENCY_UPDATE_INV &&
+         why != UNKNOWN_ADJACENCY_INV && why != ADVERTISED_COST_INV &&
+         why != ADD_USER_INV )
+      this->no_hold = true;
     if ( this->update_seqno++ == this->cache_seqno ) {
       if ( ! this->found_inconsistency ||
            this->invalid_reason == INVALID_NONE )
@@ -306,12 +326,18 @@ struct AdjDistance : public md::MDMsgMem {
   }
   bool clear_cache_if_dirty( void ) {
     if ( this->cache_seqno != this->update_seqno ) {
+      /* adjacency_hold: the paths in the cache are used a while longer */
+      if ( this->hold_ns != 0 && this->hold_dirty_cache() )
+        return true;
       this->clear_cache();
       return false;
     }
     return true;
   }
+  bool hold_dirty_cache( void ) noexcept;
   void clear_cache( void ) noexcept;
+  void print_calc_stats( void ) noexcept;
+  void stats_timer( uint64_t cur_mono ) noexcept;
 
   /* update for my forwarding ports */
   void update_path( ForwardCache &fwd,  uint16_t path_select ) {

@@ -779,6 +779,7 @@ struct Console : public md::MDOutput, public SubOnMsg,
   void show_cache( ConsoleOutput *p ) noexcept;
   void show_poll( ConsoleOutput *p ) noexcept;
   void show_time( ConsoleOutput *p ) noexcept;
+  void show_calc( ConsoleOutput *p ) noexcept;
   void show_version( ConsoleOutput *p ) noexcept;
   void tab_pub( Pub *pub,  TabOut &out ) noexcept;
   void tab_seqno( SubSeqno *sub,  TabOut &out ) noexcept;
@@ -894,51 +895,52 @@ enum ConsoleCmd {
   CMD_SHOW_RVSUB        = 42, /* show rvsub                 */
   CMD_SHOW_RPCS         = 43, /* show rpcs                  */
   CMD_SHOW_TIME         = 44, /* show time                  */
-  CMD_SHOW_VERSION      = 45, /* show version               */
-  CMD_SHOW_RUN          = 46, /* show running               */
-  CMD_SHOW_RUN_TPORTS   = 47, /* show running transport [T] */
-  CMD_SHOW_RUN_SVCS     = 48, /* show running service [S]   */
-  CMD_SHOW_RUN_USERS    = 49, /* show running user [U]      */
-  CMD_SHOW_RUN_GROUPS   = 50, /* show running group [G]     */
-  CMD_SHOW_RUN_PARAM    = 51, /* show running parameter [P] */
-  CMD_SHOW_START        = 52, /* show startup               */
-  CMD_SHOW_START_TPORTS = 53, /* show startup transport [T] */
-  CMD_SHOW_START_SVCS   = 54, /* show startup service [S]   */
-  CMD_SHOW_START_USERS  = 55, /* show startup user [U]      */
-  CMD_SHOW_START_GROUPS = 56, /* show startup group [G]     */
-  CMD_SHOW_START_PARAM  = 57, /* show startup parameter [P] */
-  CMD_CONNECT           = 58, /* connect [T]                */
-  CMD_LISTEN            = 59, /* listen [T]                 */
-  CMD_SHUTDOWN          = 60, /* shutdown [T]               */
-  CMD_NETWORK           = 61, /* network svc [network]      */
-  CMD_CONFIGURE         = 62, /* configure                  */
-  CMD_CONFIGURE_TPORT   = 63, /* configure transport T      */
-  CMD_CONFIGURE_PARAM   = 64, /* configure parameter P V    */
-  CMD_SAVE              = 65, /* save                       */
-  CMD_SUB_START         = 66, /* sub subject [file]         */
-  CMD_SUB_STOP          = 67, /* unsub subject [file]       */
-  CMD_PSUB_START        = 68, /* psub rv-wildcard [file]    */
-  CMD_PSUB_STOP         = 69, /* punsub rv-wildcard [file]  */
-  CMD_GSUB_START        = 70, /* gsub glob-wildcard [file]  */
-  CMD_GSUB_STOP         = 71, /* gunsub glob-wildcard [file]*/
-  CMD_SNAP              = 72, /* snap subject [file]        */
-  CMD_PUBLISH           = 73, /* pub subject msg            */
-  CMD_TRACE             = 74, /* trace subject msg          */
-  CMD_PUB_ACK           = 75, /* ack subject msg            */
-  CMD_RPC               = 76, /* rpc subject msg            */
-  CMD_ANY               = 77, /* any subject msg            */
-  CMD_RESEED            = 78, /* reseed bloom filters       */
-  CMD_DEBUG             = 79, /* debug ival                 */
-  CMD_CANCEL            = 80, /* cancel                     */
-  CMD_MUTE_LOG          = 81, /* mute                       */
-  CMD_UNMUTE_LOG        = 82, /* unmute                     */
-  CMD_WEVENTS           = 83, /* write events to file       */
-  CMD_FDCLOSE           = 84, /* close an arbitrary socket  */
-  CMD_HBSKIP            = 85, /* skip a hb on a link        */
-  CMD_UIDREMOVE         = 86, /* deauth a user              */
-  CMD_DIE               = 87, /* die, exit 1                */
-  CMD_SLEEP             = 88, /* sleep secs                 */
-  CMD_QUIT              = 89, /* quit/exit                  */
+  CMD_SHOW_CALC         = 45, /* show calc                  */
+  CMD_SHOW_VERSION      = 46, /* show version               */
+  CMD_SHOW_RUN          = 47, /* show running               */
+  CMD_SHOW_RUN_TPORTS   = 48, /* show running transport [T] */
+  CMD_SHOW_RUN_SVCS     = 49, /* show running service [S]   */
+  CMD_SHOW_RUN_USERS    = 50, /* show running user [U]      */
+  CMD_SHOW_RUN_GROUPS   = 51, /* show running group [G]     */
+  CMD_SHOW_RUN_PARAM    = 52, /* show running parameter [P] */
+  CMD_SHOW_START        = 53, /* show startup               */
+  CMD_SHOW_START_TPORTS = 54, /* show startup transport [T] */
+  CMD_SHOW_START_SVCS   = 55, /* show startup service [S]   */
+  CMD_SHOW_START_USERS  = 56, /* show startup user [U]      */
+  CMD_SHOW_START_GROUPS = 57, /* show startup group [G]     */
+  CMD_SHOW_START_PARAM  = 58, /* show startup parameter [P] */
+  CMD_CONNECT           = 59, /* connect [T]                */
+  CMD_LISTEN            = 60, /* listen [T]                 */
+  CMD_SHUTDOWN          = 61, /* shutdown [T]               */
+  CMD_NETWORK           = 62, /* network svc [network]      */
+  CMD_CONFIGURE         = 63, /* configure                  */
+  CMD_CONFIGURE_TPORT   = 64, /* configure transport T      */
+  CMD_CONFIGURE_PARAM   = 65, /* configure parameter P V    */
+  CMD_SAVE              = 66, /* save                       */
+  CMD_SUB_START         = 67, /* sub subject [file]         */
+  CMD_SUB_STOP          = 68, /* unsub subject [file]       */
+  CMD_PSUB_START        = 69, /* psub rv-wildcard [file]    */
+  CMD_PSUB_STOP         = 70, /* punsub rv-wildcard [file]  */
+  CMD_GSUB_START        = 71, /* gsub glob-wildcard [file]  */
+  CMD_GSUB_STOP         = 72, /* gunsub glob-wildcard [file]*/
+  CMD_SNAP              = 73, /* snap subject [file]        */
+  CMD_PUBLISH           = 74, /* pub subject msg            */
+  CMD_TRACE             = 75, /* trace subject msg          */
+  CMD_PUB_ACK           = 76, /* ack subject msg            */
+  CMD_RPC               = 77, /* rpc subject msg            */
+  CMD_ANY               = 78, /* any subject msg            */
+  CMD_RESEED            = 79, /* reseed bloom filters       */
+  CMD_DEBUG             = 80, /* debug ival                 */
+  CMD_CANCEL            = 81, /* cancel                     */
+  CMD_MUTE_LOG          = 82, /* mute                       */
+  CMD_UNMUTE_LOG        = 83, /* unmute                     */
+  CMD_WEVENTS           = 84, /* write events to file       */
+  CMD_FDCLOSE           = 85, /* close an arbitrary socket  */
+  CMD_HBSKIP            = 86, /* skip a hb on a link        */
+  CMD_UIDREMOVE         = 87, /* deauth a user              */
+  CMD_DIE               = 88, /* die, exit 1                */
+  CMD_SLEEP             = 89, /* sleep secs                 */
+  CMD_QUIT              = 90, /* quit/exit                  */
 
 #define CMD_TPORT_BASE ( (int) CMD_QUIT + 1 )
   CMD_TPORT_ENUM /* config_const.h */
@@ -1098,6 +1100,7 @@ static const ConsoleCmdString show_cmd[] = {
   { CMD_SHOW_RVSUB     , "rvsub"         ,0,0}, /* show rvsub */
   { CMD_SHOW_RPCS      , "rpcs"          ,0,0}, /* show rpc */
   { CMD_SHOW_TIME      , "time"          ,0,0}, /* show time */
+  { CMD_SHOW_CALC      , "calc"          ,0,0}, /* show calc */
   { CMD_SHOW_VERSION   , "version"       ,0,0}, /* show version */
   { CMD_SHOW_RUN       , "running"       ,0,0}, /* show running */
   { CMD_SHOW_START     , "startup"       ,0,0}  /* show startup */
@@ -1167,6 +1170,7 @@ static const ConsoleCmdString help_cmd[] = {
   { CMD_SHOW_RVSUB       , "show rvsub", "",     "Show rv subscriptions"                             },
   { CMD_SHOW_RPCS        , "show rpcs", "",      "Show rpcs and subs running"                        },
   { CMD_SHOW_TIME        , "show time", "",      "Show time info"                                    },
+  { CMD_SHOW_CALC        , "show calc", "",      "Show adjacency calc counts and times"              },
   { CMD_SHOW_VERSION     , "show version", "",   "Show version info"                                 },
   { CMD_SHOW_RUN         , "show running", "",   "Show current config running"                       },
   { CMD_SHOW_RUN_TPORTS  , "show running transport","[T]", "Show transports running, T or all"       },

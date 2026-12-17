@@ -5,6 +5,7 @@
 #define __STDC_FORMAT_MACROS
 #include <inttypes.h>
 #include <stdarg.h>
+#include <time.h>
 #include <raims/user_db.h>
 #include <raims/user.h>
 #include <raims/debug.h>
@@ -90,7 +91,7 @@ AdjDistance::update_graph( bool all_paths ) noexcept
   list.add_users( this->user_db, *this );
   list.sort<UserBridgeList::cmp_start>();
 
-  this->graph_idx_order = this->mkar<uint32_t>( this->max_uid );
+  this->graph_idx_order = this->mkar<uint32_t>( this->alloc_uid );
   uint32_t * idx = this->graph_idx_order;
   AdjGraph & g   = *this->graph;
 
@@ -133,12 +134,27 @@ AdjDistance::update_graph( bool all_paths ) noexcept
   }
 }
 
+static uint64_t
+cpu_clock_ns( bool process ) noexcept
+{
+#if defined( CLOCK_THREAD_CPUTIME_ID ) && defined( CLOCK_PROCESS_CPUTIME_ID )
+  struct timespec ts;
+  if ( ::clock_gettime( process ? CLOCK_PROCESS_CPUTIME_ID :
+                                  CLOCK_THREAD_CPUTIME_ID, &ts ) == 0 )
+    return (uint64_t) ts.tv_sec * 1000000000 + (uint64_t) ts.tv_nsec;
+#else
+  (void) process;
+#endif
+  return 0;
+}
+
 void
 AdjDistance::compute_path( uint16_t p ) noexcept
 {
-  uint64_t stamp = 0;
+  uint64_t stamp = 0, cpu = 0;
   if ( ! this->path_computed.is_member( 0 ) ) {
     stamp = kv::current_monotonic_time_ns();
+    cpu   = cpu_clock_ns( false );
     if ( this->graph == NULL )
       this->update_graph( false );
     this->graph->compute_forward_set( 0 );
@@ -146,10 +162,13 @@ AdjDistance::compute_path( uint16_t p ) noexcept
     this->adjacency_run_count++;
     this->path_computed.add( 0 );
     this->graph_seqno = this->update_seqno;
+    this->graph_mono  = stamp;
   }
   if ( ! this->path_computed.is_member( p ) ) {
-    if ( stamp == 0 )
+    if ( stamp == 0 ) {
       stamp = kv::current_monotonic_time_ns();
+      cpu   = cpu_clock_ns( false );
+    }
     this->graph->compute_forward_set( p );
   }
   if ( stamp != 0 ) {
@@ -157,14 +176,133 @@ AdjDistance::compute_path( uint16_t p ) noexcept
     stamp = kv::current_monotonic_time_ns() - stamp;
 
     this->adjacency_this_count++;
+    this->path_calc_count++;
+    this->calc_cpu_ns += cpu_clock_ns( false ) - cpu;
     this->adjacency_this_time += stamp;
     this->adjacency_run_time  += stamp;
   }
 }
 
 void
+AdjDistance::print_calc_stats( void ) noexcept
+{
+  char     buf[ 256 ];
+  size_t   off   = 0;
+  uint64_t total = 0;
+
+  buf[ 0 ] = '\0';
+  for ( uint32_t i = 0; i < MAX_INVALIDATE; i++ ) {
+    if ( this->invalidate_count[ i ] == 0 )
+      continue;
+    total += this->invalidate_count[ i ];
+    if ( off < sizeof( buf ) )
+      off += (size_t) ::snprintf( &buf[ off ], sizeof( buf ) - off,
+                                  " %s=%" PRIu64,
+                                  invalidate_reason_string( (InvalidReason) i ),
+                                  this->invalidate_count[ i ] );
+  }
+  printf( "adjacency calc: graphs %u paths %" PRIu64 " cpu %.3f of %.3f secs "
+          "elapsed %.3f clears %" PRIu64 " held %" PRIu64 " hold %.3f invalidates %" PRIu64 "%s\n",
+          this->adjacency_run_count, this->path_calc_count,
+          (double) this->calc_cpu_ns / 1000000000.0,
+          (double) cpu_clock_ns( true ) / 1000000000.0,
+          (double) this->adjacency_run_time / 1000000000.0,
+          this->clear_count, this->hold_count,
+          (double) this->hold_last_ns / 1000000000.0, total, buf );
+}
+
+/* MS_ADJ_STATS=secs in the environment prints the counts at that interval */
+void
+AdjDistance::stats_timer( uint64_t cur_mono ) noexcept
+{
+  static int stats_ival = -1;
+  if ( stats_ival < 0 ) {
+    const char * e = ::getenv( "MS_ADJ_STATS" );
+    stats_ival = ( e != NULL ? atoi( e ) : 0 );
+    if ( stats_ival < 0 )
+      stats_ival = 0;
+  }
+  if ( stats_ival == 0 || cur_mono < this->stats_mono )
+    return;
+  this->stats_mono = cur_mono + (uint64_t) stats_ival * 1000000000;
+  this->print_calc_stats();
+}
+
+/* a dirty cache is kept when adjacency_hold has not passed since the last
+ * calculation, the change came from other nodes, and the arrays have room
+ * for the peers added since */
+/* with adjacency_hold_max, the hold is this many times the time that the
+ * paths of this cache took to calculate, so a node spends at most about
+ * one part in ( factor + 1 ) of its time calculating, whatever the size of
+ * the network or the load of the machine */
+static const uint64_t ADJ_HOLD_CALC_FACTOR = 10;
+/* adjacency_hold backs off:  the hold starts at adjacency_hold divided by
+ * ADJ_HOLD_START_DIV and doubles with each calculation that follows another
+ * closely, up to adjacency_hold, so a burst of changes on a quiet network
+ * waits a fraction of adjacency_hold and a storm of them waits all of it;
+ * it starts over when a change arrives after ADJ_HOLD_QUIET_MULT times
+ * adjacency_hold with no calculation */
+static const uint64_t ADJ_HOLD_START_DIV  = 32,
+                      ADJ_HOLD_QUIET_MULT = 2;
+
+static inline uint64_t
+hold_start_ns( uint64_t hold_ns ) noexcept
+{
+  uint64_t start = hold_ns / ADJ_HOLD_START_DIV;
+  return start != 0 ? start : hold_ns;
+}
+
+bool
+AdjDistance::hold_dirty_cache( void ) noexcept
+{
+  if ( this->no_hold || this->graph == NULL ||
+       ! this->path_computed.is_member( 0 ) ||
+       this->user_db.next_uid > this->alloc_uid ||
+       this->user_db.transport_tab.count != this->max_tport )
+    return false;
+  uint64_t hold  = this->hold_floor_ns,
+           start = hold_start_ns( this->hold_ns );
+  if ( hold < start )
+    hold = start;
+  if ( hold > this->hold_ns )
+    hold = this->hold_ns;
+  if ( this->hold_max_ns > hold ) {
+    uint64_t dyn = this->adjacency_this_time * ADJ_HOLD_CALC_FACTOR;
+    if ( dyn > this->hold_max_ns )
+      dyn = this->hold_max_ns;
+    if ( dyn > hold )
+      hold = dyn;
+  }
+  this->hold_last_ns = hold;
+  if ( kv::current_monotonic_time_ns() >= this->graph_mono + hold )
+    return false;
+  this->held = true;
+  return true;
+}
+
+void
 AdjDistance::clear_cache( void ) noexcept
 {
+  this->clear_count++;
+  /* the backoff, once for each cache that had a calculation */
+  if ( this->hold_ns != 0 && this->adjacency_this_count != 0 ) {
+    uint64_t start = hold_start_ns( this->hold_ns ),
+             gap   = kv::current_monotonic_time_ns() - this->graph_mono;
+    if ( ! this->held && gap >= this->hold_ns * ADJ_HOLD_QUIET_MULT )
+      this->hold_floor_ns = start;
+    else {
+      if ( this->hold_floor_ns < start )
+        this->hold_floor_ns = start;
+      this->hold_floor_ns *= 2;
+      if ( this->hold_floor_ns > this->hold_ns )
+        this->hold_floor_ns = this->hold_ns;
+    }
+  }
+  if ( this->held ) {
+    this->hold_count++;
+    this->held = false;
+  }
+  this->no_hold = false;
   if ( this->graph != NULL ) {
     this->graph->reset();
     this->graph = NULL;
@@ -178,6 +316,10 @@ AdjDistance::clear_cache( void ) noexcept
   this->cache_seqno = this->update_seqno;
   this->max_tport   = rte_cnt;
   this->max_uid     = uid_cnt;
+  /* with adjacency_hold, peers are added while the cache is kept */
+  if ( this->hold_ns != 0 )
+    uid_cnt += ( uid_cnt / 2 > 32 ? uid_cnt / 2 : 32 );
+  this->alloc_uid   = uid_cnt;
   this->reuse();
 
   this->stack             = this->mkar<UidDist>( uid_cnt );
@@ -201,8 +343,7 @@ AdjDistance::clear_cache( void ) noexcept
 uint32_t
 AdjDistance::calc_path_count( void ) noexcept
 {
-  if ( this->cache_seqno != this->update_seqno )
-    this->clear_cache();
+  this->clear_cache_if_dirty();
   this->compute_path( 0 );
   return this->path_count;
 }
@@ -468,7 +609,7 @@ AdjDistance::calc_transport_cache( uint32_t dest_uid,  uint32_t tport_id,
   this->clear_cache_if_dirty();
 
   size_t   pos;
-  uint64_t max_u = (uint64_t) this->max_uid,
+  uint64_t max_u = (uint64_t) this->alloc_uid,
            max_t = (uint64_t) this->max_tport,
            path  = (uint64_t) path_select * max_u * max_t,
            idx   = path + (uint64_t) tport_id * max_u + (uint64_t) dest_uid;
@@ -521,7 +662,7 @@ AdjDistance::calc_path( ForwardCache &fc,  uint16_t p ) noexcept
   uint32_t   count = this->adjacency_count( 0 );
   uint64_t * m     = this->mkar<uint64_t>( fc.size( count ) );
   fc.init( count, this->cache_seqno, m );
-  fc.path = this->mkar<UidSrcPath>( this->max_uid );
+  fc.path = this->mkar<UidSrcPath>( this->alloc_uid );
 
   uint32_t * idx = this->graph_idx_order;
   AdjUser  * me  = this->graph->user_tab.ptr[ idx[ 0 ] ];
@@ -557,6 +698,8 @@ AdjDistance::calc_source_path( ForwardCache &fc,  uint32_t src_uid,
   uint64_t * m     = this->mkar<uint64_t>( fc.size( count ) );
   fc.init( count, this->cache_seqno, m );
 
+  if ( src_uid >= this->max_uid ) /* a peer added while the cache is kept */
+    return;
   uint32_t * idx = this->graph_idx_order;
   AdjUser  * u   = this->graph->user_tab.ptr[ idx[ src_uid ] ];
   AdjLink  * link;

@@ -252,6 +252,8 @@ The "parameters:" structure is optional and not necessary to define them.
 | peer_add_timeout    | time     | 250 msecs | Base wait between attempts to add a peer learned from an adjacency record; each later attempt waits longer by that much again
 | peer_add_retries    | count    | 2       | Attempts after the first before the add is dropped
 | adjacency_announce  | time     | 1 sec   | Announce this node's link state on its links when it changes, at most this often (0 = with the heartbeats only)
+| adjacency_hold      | time     | 1 sec   | Recalculate the forwarding paths at most this often when link state from other nodes changes (0 = at every change)
+| adjacency_hold_max  | time     | 10 secs | Let adjacency_hold grow to ten times the time the last calculation took, up to this (0 = adjacency_hold is fixed)
 | idle_busy           | count    | 8       | Busy wait loop count
 | working_directory   | dirname  | none    | Switch to directory when in daemon mode
 |=============================================
@@ -324,6 +326,26 @@ The "parameters:" structure is optional and not necessary to define them.
   keeps doing so while it is still waiting for a peer or for adjacency, at
   most once per adjacency_announce.  A neighbour that is ahead answers, one
   that is behind asks for a sync.  A settled node sends nothing.
+
+- adjacency_hold -- The forwarding paths are calculated again at the first
+  use after any link-state change.  When many nodes join or leave at once
+  the changes arrive faster than the calculation runs, and on a large
+  network it can take all of the cpu.  With adjacency_hold set, a change
+  heard from another node, or a new peer, waits until this much time has
+  passed since the last calculation, and the paths already calculated are
+  used meanwhile.  A change of this node's own links is never held.  The
+  first change after a quiet period is calculated at once.  The hold backs
+  off:  it starts at 1/32 of adjacency_hold and doubles with each
+  calculation that follows another closely, up to adjacency_hold, so that a
+  burst of changes on a quiet network waits a fraction of it.  It starts
+  over when a change arrives after twice adjacency_hold with no calculation.
+
+- adjacency_hold_max -- The hold that a network needs depends on its size
+  and on how busy the machine is.  With adjacency_hold_max set, the hold is
+  ten times the time that the last calculation took, no less than the
+  hold that adjacency_hold gives and no more than adjacency_hold_max, so that a node spends
+  at most about a tenth of its time calculating.  adjacency_hold must be set
+  for this to apply.
 
 - timestamp -- When set to GMT, the time stamps are not offset by the local
   timezone.

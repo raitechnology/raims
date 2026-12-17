@@ -62,6 +62,8 @@ CONFIG_CONST( P_PEER_ORPHAN_BACKOFF  , "peer_orphan_backoff" )
 CONFIG_CONST( P_PEER_ADD_TIMEOUT     , "peer_add_timeout" )
 CONFIG_CONST( P_PEER_ADD_RETRIES     , "peer_add_retries" )
 CONFIG_CONST( P_ADJACENCY_ANNOUNCE   , "adjacency_announce" )
+CONFIG_CONST( P_ADJACENCY_HOLD       , "adjacency_hold" )
+CONFIG_CONST( P_ADJACENCY_HOLD_MAX   , "adjacency_hold_max" )
 
 /* T_: transport / networks */
 CONFIG_CONST( T_ANY          , "any" )

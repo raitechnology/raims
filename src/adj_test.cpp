@@ -25,13 +25,13 @@ using namespace rai;
 using namespace test_ms;
 
 static int
-split_args( char *buf, const char *args[ 500 ] ) noexcept
+split_args( char *buf, const char **args, int max_args ) noexcept
 {
   int i = 0, argc = 0;
   for (;;) {
     while ( buf[ i ] <= ' ' && buf[ i ] != '\0' )
       buf[ i++ ] = '\0';
-    if ( buf[ i ] == '\0' || argc == 100 )
+    if ( buf[ i ] == '\0' || argc == max_args )
       return argc;
     args[ argc++ ] = &buf[ i ];
     while ( buf[ i ] > ' ' )
@@ -79,10 +79,11 @@ UserDB::load_users( const char *p,  size_t size,  ms::StringTab &st,
   static uint32_t default_cost[ 4 ] =
     { COST_DEFAULT, COST_DEFAULT, COST_DEFAULT, COST_DEFAULT };
 
-  const char * args[ 500 ];
-  int          argc, ln = 0;
-  char         buf[ 8 * 1024 ],
+  const char** args = NULL;
+  int          argc, ln = 0, max_args = 0;
+  char       * buf = NULL,
                start[ 80 ];
+  size_t       buf_size = 0;
   uint32_t     cost_val[ 4 ],
              * cost;
   const char * end = &p[ size ];
@@ -99,14 +100,25 @@ UserDB::load_users( const char *p,  size_t size,  ms::StringTab &st,
       eol = end;
 
     linelen = eol - p;
-    if ( linelen > sizeof( buf ) - 1 )
-      linelen = sizeof( buf ) - 1;
+    /* the line buffer and the word array grow with the longest line */
+    if ( linelen + 1 > buf_size ) {
+      buf_size = linelen + 1;
+      max_args = (int) ( buf_size / 2 + 1 );
+      buf      = (char *) ::realloc( buf, buf_size );
+      args     = (const char **) ::realloc( (void *) args,
+                                            sizeof( args[ 0 ] ) * max_args );
+      if ( buf == NULL || args == NULL ) {
+        ::free( buf );
+        ::free( (void *) args );
+        return false;
+      }
+    }
     ::memcpy( buf, p, linelen );
     buf[ linelen ] = '\0';
     p = &eol[ 1 ];
 
     ln++;
-    argc = split_args( buf, args );
+    argc = split_args( buf, args, max_args );
     if ( argc == 0 )
       continue;
     if ( ::strcmp( args[ 0 ], "start" ) == 0 ) {
@@ -194,6 +206,8 @@ UserDB::load_users( const char *p,  size_t size,  ms::StringTab &st,
       }
     }
   }
+  ::free( buf );
+  ::free( (void *) args );
   return true;
 }
 

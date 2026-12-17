@@ -186,7 +186,9 @@ SessionMgr::load_parameters( void ) noexcept
            orphan_backoff    = this->user_db.peer_orphan_backoff;
   uint64_t add_timeout_ns     = this->user_db.peer_add_timeout_ns,
            add_retries        = this->user_db.peer_add_retries,
-           announce_ns        = this->user_db.adj_announce_ns;
+           announce_ns        = this->user_db.adj_announce_ns,
+           hold_ns            = this->user_db.peer_dist.hold_ns,
+           hold_max_ns        = this->user_db.peer_dist.hold_max_ns;
   uint32_t tcp_conn_timeout    = this->tcp_connect_timeout;
   bool ipv4_only     = false,
        ipv6_only     = false,
@@ -231,6 +233,8 @@ SessionMgr::load_parameters( void ) noexcept
        ! this->ld_nanos( P_PEER_ADD_TIMEOUT, add_timeout_ns ) ||
        ! this->ld_bytes( P_PEER_ADD_RETRIES, add_retries ) ||
        ! this->ld_nanos( P_ADJACENCY_ANNOUNCE, announce_ns ) ||
+       ! this->ld_nanos( P_ADJACENCY_HOLD, hold_ns ) ||
+       ! this->ld_nanos( P_ADJACENCY_HOLD_MAX, hold_max_ns ) ||
        ! this->ld_bool( R_NO_MCAST, this->no_mcast ) )
     return false;
 
@@ -255,6 +259,8 @@ SessionMgr::load_parameters( void ) noexcept
                                    orphan_backoff );
   this->user_db.set_converge_params( add_timeout_ns, add_retries,
                                      announce_ns );
+  this->user_db.peer_dist.hold_ns = hold_ns;
+  this->user_db.peer_dist.hold_max_ns = hold_max_ns;
 
   ConfigTree::ParametersList &plist = this->tree.parameters;
   ConfigTree::ParametersList &ulist = this->user.parameters;
@@ -342,7 +348,9 @@ SessionMgr::reload_parameters( void ) noexcept
            tmp_orphan_backoff  = this->user_db.peer_orphan_backoff;
   uint64_t tmp_add_timeout_ns  = this->user_db.peer_add_timeout_ns,
            tmp_add_retries     = this->user_db.peer_add_retries,
-           tmp_announce_ns     = this->user_db.adj_announce_ns;
+           tmp_announce_ns     = this->user_db.adj_announce_ns,
+           tmp_hold_ns         = this->user_db.peer_dist.hold_ns,
+           tmp_hold_max_ns     = this->user_db.peer_dist.hold_max_ns;
   uint32_t tmp_tcp_conn_timeout     = this->tcp_connect_timeout;
   bool     tmp_want_msg_loss        = this->want_msg_loss_errors,
            tmp_no_fakeip            = this->no_fakeip,
@@ -384,6 +392,8 @@ SessionMgr::reload_parameters( void ) noexcept
        ! this->ld_nanos( P_PEER_ADD_TIMEOUT, tmp_add_timeout_ns ) ||
        ! this->ld_bytes( P_PEER_ADD_RETRIES, tmp_add_retries ) ||
        ! this->ld_nanos( P_ADJACENCY_ANNOUNCE, tmp_announce_ns ) ||
+       ! this->ld_nanos( P_ADJACENCY_HOLD, tmp_hold_ns ) ||
+       ! this->ld_nanos( P_ADJACENCY_HOLD_MAX, tmp_hold_max_ns ) ||
        ! this->ld_bool( R_NO_MCAST, tmp_no_mcast ) )
     return false;
 
@@ -525,6 +535,14 @@ SessionMgr::reload_parameters( void ) noexcept
             (long unsigned) this->user_db.peer_add_timeout_ns,
             this->user_db.peer_add_retries,
             (long unsigned) this->user_db.adj_announce_ns );
+  }
+  if ( tmp_hold_ns != this->user_db.peer_dist.hold_ns ) {
+    this->user_db.peer_dist.hold_ns = tmp_hold_ns;
+    printf( "adjacency_hold %lu ns\n", (long unsigned) tmp_hold_ns );
+  }
+  if ( tmp_hold_max_ns != this->user_db.peer_dist.hold_max_ns ) {
+    this->user_db.peer_dist.hold_max_ns = tmp_hold_max_ns;
+    printf( "adjacency_hold_max %lu ns\n", (long unsigned) tmp_hold_max_ns );
   }
 
   return true;
@@ -813,6 +831,8 @@ SessionMgr::start( void ) noexcept
   printf( "%s: %" PRIu64 " msecs\n", P_PEER_ADD_TIMEOUT, this->user_db.peer_add_timeout_ns / 1000000UL );
   printf( "%s: %u\n", P_PEER_ADD_RETRIES, this->user_db.peer_add_retries );
   printf( "%s: %" PRIu64 " secs\n", P_ADJACENCY_ANNOUNCE, ns_to_sec( this->user_db.adj_announce_ns ) );
+  printf( "%s: %" PRIu64 " msecs\n", P_ADJACENCY_HOLD, this->user_db.peer_dist.hold_ns / 1000000UL );
+  printf( "%s: %" PRIu64 " msecs\n", P_ADJACENCY_HOLD_MAX, this->user_db.peer_dist.hold_max_ns / 1000000UL );
   printf( "%s: %s\n", R_NO_MCAST, this->no_mcast ? "true" : "false" );
   printf( "%s: %s\n", R_NO_FAKEIP, this->no_fakeip ? "true" : "false" );
 
@@ -907,6 +927,7 @@ SessionMgr::timer_expire( uint64_t tid,  uint64_t ) noexcept
   }
   this->user_db.interval_hb( cur_mono, cur_time );
   this->user_db.check_user_timeout( cur_mono, cur_time );
+  this->user_db.peer_dist.stats_timer( cur_mono );
   if ( cur_mono > this->name_svc_mono_time )
     this->name_hb( cur_mono );
 

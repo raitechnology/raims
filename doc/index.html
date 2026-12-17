@@ -1471,6 +1471,18 @@ tcp_noencrypt: true</pre>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Announce this node&#8217;s link state on its links when it changes, at most this often (0 = with the heartbeats only)</p></td>
 </tr>
 <tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">adjacency_hold</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1 sec</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Recalculate the forwarding paths at most this often when link state from other nodes changes (0 = at every change)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">adjacency_hold_max</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">time</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">10 secs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Let adjacency_hold grow to ten times the time the last calculation took, up to this (0 = adjacency_hold is fixed)</p></td>
+</tr>
+<tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">idle_busy</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">count</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">8</p></td>
@@ -1566,6 +1578,28 @@ its numbers on its links when they changed since its last announce, and it
 keeps doing so while it is still waiting for a peer or for adjacency, at
 most once per adjacency_announce.  A neighbour that is ahead answers, one
 that is behind asks for a sync.  A settled node sends nothing.</p>
+</li>
+<li>
+<p>adjacency_hold&#8201;&#8212;&#8201;The forwarding paths are calculated again at the first
+use after any link-state change.  When many nodes join or leave at once
+the changes arrive faster than the calculation runs, and on a large
+network it can take all of the cpu.  With adjacency_hold set, a change
+heard from another node, or a new peer, waits until this much time has
+passed since the last calculation, and the paths already calculated are
+used meanwhile.  A change of this node&#8217;s own links is never held.  The
+first change after a quiet period is calculated at once.  The hold backs
+off:  it starts at 1/32 of adjacency_hold and doubles with each
+calculation that follows another closely, up to adjacency_hold, so that a
+burst of changes on a quiet network waits a fraction of it.  It starts
+over when a change arrives after twice adjacency_hold with no calculation.</p>
+</li>
+<li>
+<p>adjacency_hold_max&#8201;&#8212;&#8201;The hold that a network needs depends on its size
+and on how busy the machine is.  With adjacency_hold_max set, the hold is
+ten times the time that the last calculation took, no less than the
+hold that adjacency_hold gives and no more than adjacency_hold_max, so that a node spends
+at most about a tenth of its time calculating.  adjacency_hold must be set
+for this to apply.</p>
 </li>
 <li>
 <p>timestamp&#8201;&#8212;&#8201;When set to GMT, the time stamps are not offset by the local
